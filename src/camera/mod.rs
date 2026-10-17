@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::render::camera::PerspectiveProjection;
 
 pub mod controller;
 pub mod input;
@@ -19,6 +20,12 @@ impl Plugin for CameraPlugin {
 fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection {
+            // Narrow FOV (25°) to minimise perspective distortion of sphere meshes
+            // at screen corners. Default 45° causes visible elliptical flattening.
+            fov: 25.0_f32.to_radians(),
+            ..default()
+        }),
         Transform::from_xyz(10.0, 8.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }

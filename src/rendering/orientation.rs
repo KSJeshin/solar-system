@@ -119,7 +119,7 @@ pub fn draw_orientation_widget(
             fallback
         }
     };
-    let r = 0.34_f32;
+    let r = 0.155_f32; // compensates for 45°→25° FOV scale-up, then 0.85× original
 
     // ── Background square ────────────────────────────────────────────────────
     {
