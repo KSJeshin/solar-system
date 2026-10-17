@@ -1,7 +1,10 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::rendering::bodies::LabelsVisible;
-use crate::rendering::orientation::{BodyLinesVisible, EquatorVisible, OrientationVisible, OrbitsVisible, RightPanelPx, RotationAxesVisible};
+use crate::rendering::orientation::{
+    BodyLinesVisible, EquatorVisible, ObserverVisible, OrientationVisible, OrbitsVisible,
+    RightPanelPx, RotationAxesVisible, SunRaysVisible, TerminatorVisible,
+};
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN};
 use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SliderDragActive};
 use super::time::TooltipText;
@@ -51,6 +54,9 @@ pub enum ToggleKind {
     BodyLines,
     RotAxes,
     Equator,
+    Terminator,
+    SunRays,
+    Observer,
 }
 
 #[derive(Component)]
@@ -191,6 +197,9 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_toggle_row(c, "Body Lines", ToggleKind::BodyLines,   true,  "Show / hide connector lines");
                                 spawn_toggle_row(c, "Rot.Axes",   ToggleKind::RotAxes,     true,  "Show / hide rotation axes");
                                 spawn_toggle_row(c, "Equator",    ToggleKind::Equator,     false, "Show / hide equatorial circles");
+                                spawn_toggle_row(c, "Termintr",   ToggleKind::Terminator,  true,  "Show / hide day/night terminator ring");
+                                spawn_toggle_row(c, "Sun Rays",   ToggleKind::SunRays,     false, "Show / hide sunlight ray lines");
+                                spawn_toggle_row(c, "Observer",   ToggleKind::Observer,    true,  "Show / hide surface observer marker");
                             });
 
                             // Bodies tab (hidden initially)
@@ -607,6 +616,9 @@ pub fn toggle_button_system(
     mut body_lines_visible: ResMut<BodyLinesVisible>,
     mut rot_axes_visible: ResMut<RotationAxesVisible>,
     mut equator_visible: ResMut<EquatorVisible>,
+    mut terminator_visible: ResMut<TerminatorVisible>,
+    mut sun_rays_visible: ResMut<SunRaysVisible>,
+    mut observer_visible: ResMut<ObserverVisible>,
 ) {
     for (interaction, kind) in buttons.iter_mut() {
         if *interaction == Interaction::Pressed {
@@ -617,6 +629,9 @@ pub fn toggle_button_system(
                 ToggleKind::BodyLines   => body_lines_visible.0   = !body_lines_visible.0,
                 ToggleKind::RotAxes     => rot_axes_visible.0     = !rot_axes_visible.0,
                 ToggleKind::Equator     => equator_visible.0      = !equator_visible.0,
+                ToggleKind::Terminator  => terminator_visible.0   = !terminator_visible.0,
+                ToggleKind::SunRays     => sun_rays_visible.0     = !sun_rays_visible.0,
+                ToggleKind::Observer    => observer_visible.0     = !observer_visible.0,
             }
         }
     }
@@ -629,6 +644,9 @@ pub fn update_toggle_buttons(
     body_lines_visible: Res<BodyLinesVisible>,
     rot_axes_visible: Res<RotationAxesVisible>,
     equator_visible: Res<EquatorVisible>,
+    terminator_visible: Res<TerminatorVisible>,
+    sun_rays_visible: Res<SunRaysVisible>,
+    observer_visible: Res<ObserverVisible>,
     mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
     mut texts: Query<(&ToggleButtonText, &mut Text)>,
 ) {
@@ -638,15 +656,21 @@ pub fn update_toggle_buttons(
         && !body_lines_visible.is_changed()
         && !rot_axes_visible.is_changed()
         && !equator_visible.is_changed()
+        && !terminator_visible.is_changed()
+        && !sun_rays_visible.is_changed()
+        && !observer_visible.is_changed()
     {
         return;
     }
-    let labels_on      = labels_visible.0;
-    let orient_on      = orientation_visible.0;
-    let orbits_on      = orbits_visible.0;
-    let body_lines_on  = body_lines_visible.0;
-    let rotax_on       = rot_axes_visible.0;
-    let equator_on     = equator_visible.0;
+    let labels_on     = labels_visible.0;
+    let orient_on     = orientation_visible.0;
+    let orbits_on     = orbits_visible.0;
+    let body_lines_on = body_lines_visible.0;
+    let rotax_on      = rot_axes_visible.0;
+    let equator_on    = equator_visible.0;
+    let term_on       = terminator_visible.0;
+    let rays_on       = sun_rays_visible.0;
+    let obs_on        = observer_visible.0;
 
     for (kind, mut bg) in buttons.iter_mut() {
         let on = match kind {
@@ -656,6 +680,9 @@ pub fn update_toggle_buttons(
             ToggleKind::BodyLines   => body_lines_on,
             ToggleKind::RotAxes     => rotax_on,
             ToggleKind::Equator     => equator_on,
+            ToggleKind::Terminator  => term_on,
+            ToggleKind::SunRays     => rays_on,
+            ToggleKind::Observer    => obs_on,
         };
         *bg = BackgroundColor(if on { bg_toggle_on() } else { bg_toggle_off() });
     }
@@ -667,6 +694,9 @@ pub fn update_toggle_buttons(
             ToggleKind::BodyLines   => body_lines_on,
             ToggleKind::RotAxes     => rotax_on,
             ToggleKind::Equator     => equator_on,
+            ToggleKind::Terminator  => term_on,
+            ToggleKind::SunRays     => rays_on,
+            ToggleKind::Observer    => obs_on,
         };
         *text = Text::new(if on { "ON" } else { "OFF" });
     }

@@ -7,7 +7,10 @@ use crate::simulation::clock::MasterClock;
 use crate::simulation::state::CurrentSimState;
 use super::bodies::BodyMarker;
 use super::scale::ScaleConfig;
-use super::orientation::{BodyLinesVisible, EquatorVisible, OrbitsVisible, RotationAxesVisible};
+use super::orientation::{
+    BodyLinesVisible, EquatorVisible, OrbitsVisible, RotationAxesVisible,
+    TerminatorVisible, SunRaysVisible, ObserverVisible, ObserverLatDeg, ObserverLonDeg,
+};
 
 pub fn draw_orbit_trails(
     mut gizmos: Gizmos,
@@ -187,6 +190,114 @@ fn draw_orbit_arrow(
     let wing = radius * 0.09;
     gizmos.line(tip, tip - tang * wing + radial * wing * 0.45, color);
     gizmos.line(tip, tip - tang * wing - radial * wing * 0.45, color);
+}
+
+/// Day/night terminator ring on Earth and Moon.
+/// The terminator is the great circle perpendicular to the body→Sun vector.
+pub fn draw_terminator(
+    mut gizmos: Gizmos,
+    visible: Res<TerminatorVisible>,
+    bodies: Query<(&BodyMarker, &Transform)>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+) {
+    if !visible.0 { return; }
+    let state = &sim_state.0;
+    let sun_pos = scale.ecliptic_to_bevy(state.sun.position_m);
+    let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
+    let moon_offset = state.moon.position_m - state.earth.position_m;
+    let moon_pos = earth_pos + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+
+    for (marker, transform) in bodies.iter() {
+        let (body_pos, ref_pos, color) = match marker.0 {
+            BodyId::Earth => (earth_pos, sun_pos, Color::srgba(1.00, 0.95, 0.70, 0.85)),
+            BodyId::Moon  => (moon_pos,  sun_pos, Color::srgba(0.72, 0.76, 0.92, 0.60)),
+            BodyId::Sun   => continue,
+        };
+        let sun_dir = (ref_pos - body_pos).normalize_or_zero();
+        if sun_dir.length_squared() < 0.1 { continue; }
+        let r = transform.scale.x * 1.003;
+        draw_ring(&mut gizmos, body_pos, sun_dir, r, 72, color);
+    }
+}
+
+/// Parallel sun-ray lines showing sunlight direction striking Earth.
+/// Drawn as a fan of 5 lines in the ecliptic plane, with arrowheads pointing
+/// in the direction sunlight travels (Sun → Earth).
+pub fn draw_sun_rays(
+    mut gizmos: Gizmos,
+    visible: Res<SunRaysVisible>,
+    bodies: Query<(&BodyMarker, &Transform)>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+) {
+    if !visible.0 { return; }
+    let state = &sim_state.0;
+    let sun_pos = scale.ecliptic_to_bevy(state.sun.position_m);
+    let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
+
+    let Some((_, earth_transform)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
+    let earth_r = earth_transform.scale.x;
+
+    let ray_dir = (earth_pos - sun_pos).normalize(); // Sun→Earth direction
+    let perp = if ray_dir.dot(Vec3::Y).abs() < 0.9 {
+        ray_dir.cross(Vec3::Y).normalize()
+    } else {
+        ray_dir.cross(Vec3::Z).normalize()
+    };
+
+    let ray_start = earth_r * 5.0; // start N radii before Earth center (on Sun side)
+    let ray_end   = earth_r * 0.5; // end just past Earth center (day side)
+    let spread    = earth_r * 0.75;
+    let ray_color = Color::srgba(1.00, 0.92, 0.45, 0.38);
+    let head_color = Color::srgba(1.00, 0.92, 0.45, 0.60);
+    let head_size = earth_r * 0.25;
+
+    for i in -2_i32..=2 {
+        let offset = perp * (i as f32 * spread);
+        let start = earth_pos - ray_dir * ray_start + offset;
+        let end   = earth_pos + ray_dir * ray_end   + offset;
+        gizmos.line(start, end, ray_color);
+        // arrowhead near the end
+        let tip  = end;
+        let back = tip - ray_dir * head_size;
+        let wing = perp * (head_size * 0.4);
+        gizmos.line(tip, back + wing,  head_color);
+        gizmos.line(tip, back - wing,  head_color);
+    }
+}
+
+/// Small surface marker on Earth showing a geographic observer position.
+/// Rotates with Earth, drawn as a yellow cross on the surface.
+pub fn draw_observer(
+    mut gizmos: Gizmos,
+    visible: Res<ObserverVisible>,
+    observer_lat: Res<ObserverLatDeg>,
+    observer_lon: Res<ObserverLonDeg>,
+    bodies: Query<(&BodyMarker, &Transform)>,
+) {
+    if !visible.0 { return; }
+    let Some((_, earth_transform)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
+    let earth_pos = earth_transform.translation;
+    let earth_r   = earth_transform.scale.x;
+
+    let lat = (observer_lat.0 as f32).to_radians();
+    let lon = (observer_lon.0 as f32).to_radians();
+
+    // Body-fixed unit vector: +Y = north pole, +X = prime meridian at equator
+    let body_dir = Vec3::new(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin());
+    let world_dir = earth_transform.rotation * body_dir;
+    let surface = earth_pos + world_dir * (earth_r * 1.006);
+
+    // Small ring (dot) plus cross arms on the surface
+    let arm = earth_r * 0.08;
+    let north = earth_transform.rotation * Vec3::Y;
+    let right = world_dir.cross(north).normalize_or_zero();
+    let up    = world_dir.cross(right).normalize_or_zero();
+    let yellow = Color::srgb(1.00, 0.88, 0.15);
+    gizmos.line(surface - right * arm, surface + right * arm, yellow);
+    gizmos.line(surface - up    * arm, surface + up    * arm, yellow);
+    draw_ring(&mut gizmos, surface, world_dir, earth_r * 0.035, 12, yellow);
 }
 
 /// Ring (circle) perpendicular to `normal`, generic over gizmo config group.

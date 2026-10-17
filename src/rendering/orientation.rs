@@ -26,6 +26,28 @@ impl Default for EquatorVisible { fn default() -> Self { Self(false) } }
 pub struct BodyLinesVisible(pub bool);
 impl Default for BodyLinesVisible { fn default() -> Self { Self(true) } }
 
+#[derive(Resource)]
+pub struct TerminatorVisible(pub bool);
+impl Default for TerminatorVisible { fn default() -> Self { Self(true) } }
+
+#[derive(Resource)]
+pub struct SunRaysVisible(pub bool);
+impl Default for SunRaysVisible { fn default() -> Self { Self(false) } }
+
+#[derive(Resource)]
+pub struct ObserverVisible(pub bool);
+impl Default for ObserverVisible { fn default() -> Self { Self(true) } }
+
+/// Observer surface latitude in degrees (−90 south … +90 north). Default: equator.
+#[derive(Resource)]
+pub struct ObserverLatDeg(pub f64);
+impl Default for ObserverLatDeg { fn default() -> Self { Self(0.0) } }
+
+/// Observer surface longitude in degrees (0 … 360 east). Default: prime meridian.
+#[derive(Resource)]
+pub struct ObserverLonDeg(pub f64);
+impl Default for ObserverLonDeg { fn default() -> Self { Self(0.0) } }
+
 /// Width in logical pixels occupied by the right control panel.
 /// Updated by the UI panel toggle system so the orb stays in the top-right
 /// corner of the available 3-D viewport area.
