@@ -338,7 +338,7 @@ pub fn spawn_time_ui(mut commands: Commands) {
                                 ));
                             });
                             row.spawn((
-                                Text::new("  0°"),
+                                Text::new("  0 deg"),
                                 TextFont { font_size: 11.0, ..default() },
                                 TextColor(Color::srgb(0.75, 0.82, 0.95)),
                                 Node { width: Val::Px(44.0), ..default() },
@@ -834,6 +834,6 @@ pub fn update_rot_degree_ui(
         node.width = Val::Percent(frac * 100.0);
     }
     for mut text in labels.iter_mut() {
-        *text = Text::new(format!("{:3.0}°", angle));
+        *text = Text::new(format!("{:3.0} deg", angle));
     }
 }

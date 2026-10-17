@@ -6,7 +6,7 @@ pub mod state;
 pub use clock::{OrbitFreezeActive, SliderDragActive};
 use clock::{update_master_clock, MasterClock};
 use state::{evaluate_model, ActiveModel, CurrentSimState};
-use crate::astronomy::model::{learning::LearningParams, AstronomyModel, LearningModel};
+use crate::astronomy::model::{learning::LearningParams, AstronomyModel, LearningModel, RealisticModel};
 use crate::astronomy::time::SimTime;
 
 #[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
@@ -15,6 +15,13 @@ pub enum MoonRotationMode {
     Synchronous,
     NoRotation,
     Custom,
+}
+
+#[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
+pub enum SimModelKind {
+    #[default]
+    Learning,
+    Realistic,
 }
 
 #[derive(Resource)]
@@ -33,6 +40,7 @@ impl Plugin for SimulationPlugin {
             .init_resource::<SliderDragActive>()
             .init_resource::<MoonRotationMode>()
             .init_resource::<MoonCustomPeriodDays>()
+            .init_resource::<SimModelKind>()
             .insert_resource(ActiveModel(Box::new(model)))
             .insert_resource(CurrentSimState(initial_state))
             .add_systems(
@@ -45,20 +53,31 @@ impl Plugin for SimulationPlugin {
 fn rebuild_model_on_mode_change(
     mode: Res<MoonRotationMode>,
     custom_period: Res<MoonCustomPeriodDays>,
+    model_kind: Res<SimModelKind>,
     mut active_model: ResMut<ActiveModel>,
 ) {
-    if !mode.is_changed() && !custom_period.is_changed() { return; }
-    let mut params = LearningParams::default();
-    match *mode {
-        MoonRotationMode::Synchronous => { /* default params: tidal_lock = true */ }
-        MoonRotationMode::NoRotation  => {
-            params.moon_tidal_lock = false;
-            params.moon_free_rotation_period_s = 1e15; // effectively fixed in inertial space
+    if !mode.is_changed() && !custom_period.is_changed() && !model_kind.is_changed() {
+        return;
+    }
+
+    match *model_kind {
+        SimModelKind::Realistic => {
+            active_model.0 = Box::new(RealisticModel);
         }
-        MoonRotationMode::Custom => {
-            params.moon_tidal_lock = false;
-            params.moon_free_rotation_period_s = custom_period.0 * 86_400.0;
+        SimModelKind::Learning => {
+            let mut params = LearningParams::default();
+            match *mode {
+                MoonRotationMode::Synchronous => { /* default params: tidal_lock = true */ }
+                MoonRotationMode::NoRotation  => {
+                    params.moon_tidal_lock = false;
+                    params.moon_free_rotation_period_s = 1e15; // effectively fixed in inertial space
+                }
+                MoonRotationMode::Custom => {
+                    params.moon_tidal_lock = false;
+                    params.moon_free_rotation_period_s = custom_period.0 * 86_400.0;
+                }
+            }
+            active_model.0 = Box::new(LearningModel::new(params));
         }
     }
-    active_model.0 = Box::new(LearningModel::new(params));
 }

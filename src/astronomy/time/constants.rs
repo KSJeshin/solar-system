@@ -69,3 +69,20 @@ pub const MOON_MEAN_LONGITUDE_J2000_RAD: f64 = 218.316_5 * std::f64::consts::PI 
 
 /// Moon longitude of ascending node at J2000.0 (radians) — approximate.
 pub const MOON_ASCENDING_NODE_J2000_RAD: f64 = 125.044_5 * std::f64::consts::PI / 180.0;
+
+// ── Keplerian elements (Phase 5) ──────────────────────────────────────────────
+
+/// Earth argument of periapsis at J2000.0 (radians) — longitude of perihelion (Ω≈0° for ecliptic frame).
+pub const EARTH_ARG_PERIAPSIS_RAD: f64 = 102.9373 * std::f64::consts::PI / 180.0;
+
+/// Earth mean anomaly at J2000.0 (radians) — M = L − ϖ = 100.4646° − 102.9373°.
+pub const EARTH_MEAN_ANOMALY_J2000_RAD: f64 = 357.5272 * std::f64::consts::PI / 180.0;
+
+/// Moon orbital eccentricity — NASA GSFC Moon Fact Sheet.
+pub const MOON_ECCENTRICITY: f64 = 0.0549;
+
+/// Moon argument of perigee at J2000.0 (radians) — Chapront approximate elements.
+pub const MOON_ARG_PERIAPSIS_RAD: f64 = 318.0634 * std::f64::consts::PI / 180.0;
+
+/// Moon mean anomaly at J2000.0 (radians) — M = L − Ω − ω = 218.3165° − 125.0445° − 318.0634°.
+pub const MOON_MEAN_ANOMALY_J2000_RAD: f64 = 135.209 * std::f64::consts::PI / 180.0;

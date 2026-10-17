@@ -4,12 +4,13 @@ pub mod controls;
 pub mod time;
 
 use controls::{
-    body_size_slider_interaction, control_panel_toggle, moon_mode_button_system,
-    moon_period_slider_interaction, spawn_control_panel, surface_mode_button_system,
-    tab_button_system, toggle_button_system,
-    update_body_size_ui, update_control_panel_visibility, update_moon_rotation_ui,
-    update_surface_mode_ui, update_tab_display, update_toggle_buttons, ActiveControlTab,
-    ControlPanelCollapsed, DraggingBodySlider, DraggingMoonPeriod,
+    body_size_slider_interaction, control_panel_toggle, model_kind_button_system,
+    moon_mode_button_system, moon_period_slider_interaction, spawn_control_panel,
+    surface_mode_button_system, tab_button_system, toggle_button_system,
+    update_body_size_ui, update_control_panel_visibility, update_info_display,
+    update_model_kind_ui, update_moon_rotation_ui, update_surface_mode_ui,
+    update_tab_display, update_toggle_buttons,
+    ActiveControlTab, ControlPanelCollapsed, DraggingBodySlider, DraggingMoonPeriod,
 };
 use time::{
     bottom_panel_toggle, button_hover_system, clock_button_system, slider_interaction,
@@ -70,6 +71,9 @@ impl Plugin for UiPlugin {
                     update_moon_rotation_ui.after(moon_period_slider_interaction),
                     surface_mode_button_system,
                     update_surface_mode_ui,
+                    model_kind_button_system,
+                    update_model_kind_ui.after(model_kind_button_system),
+                    update_info_display,
                 ),
             );
     }

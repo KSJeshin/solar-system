@@ -34,4 +34,6 @@ pub struct KeplerianElements {
     pub mean_anomaly0_rad: f64,
     /// Reference epoch.
     pub epoch: SimTime,
+    /// Orbital period (seconds).
+    pub period_s: f64,
 }

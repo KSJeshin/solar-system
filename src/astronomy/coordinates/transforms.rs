@@ -35,6 +35,36 @@ pub fn orbital_to_ecliptic(pos_orbital: DVec3, omega_rad: f64, inclination_rad: 
     orbital_to_ecliptic_matrix(omega_rad, inclination_rad) * pos_orbital
 }
 
+/// Build the full orbital → ecliptic rotation matrix including argument of periapsis ω.
+///
+/// `omega_rad`: longitude of ascending node (Ω).
+/// `inclination_rad`: inclination of the orbital plane to the ecliptic.
+/// `arg_periapsis_rad`: argument of periapsis (ω).
+///
+/// R = R_z(Ω) · R_x(i) · R_z(ω)
+///
+/// Position in orbital plane: `(r·cos ν, r·sin ν, 0)` where ν is the true anomaly
+/// measured from periapsis. Multiply by this matrix to get ecliptic position.
+pub fn orbital_to_ecliptic_kepler_matrix(
+    omega_rad: f64,
+    inclination_rad: f64,
+    arg_periapsis_rad: f64,
+) -> DMat3 {
+    DMat3::from_rotation_z(omega_rad)
+        * DMat3::from_rotation_x(inclination_rad)
+        * DMat3::from_rotation_z(arg_periapsis_rad)
+}
+
+/// Apply the full orbital → ecliptic Keplerian rotation to a position vector.
+pub fn orbital_to_ecliptic_kepler(
+    pos: DVec3,
+    omega_rad: f64,
+    inclination_rad: f64,
+    arg_periapsis_rad: f64,
+) -> DVec3 {
+    orbital_to_ecliptic_kepler_matrix(omega_rad, inclination_rad, arg_periapsis_rad) * pos
+}
+
 /// Build a rotation matrix that takes the local horizon frame to the ecliptic frame,
 /// given the observer's geocentric position unit vector (in ecliptic frame).
 ///
@@ -107,5 +137,19 @@ mod tests {
         let pos = DVec3::new(0.0, 1.0, 0.0); // θ = 90°
         let out = orbital_to_ecliptic(pos, 0.0, incl);
         assert!(out.z > 0.0);
+    }
+
+    #[test]
+    fn orbital_to_ecliptic_kepler_with_zero_arg_periapsis_matches_original() {
+        // With arg_periapsis = 0, the Kepler transform should equal the original.
+        let omega = std::f64::consts::FRAC_PI_4;
+        let incl = 0.2;
+        let pos = DVec3::new(0.7, 0.3, 0.0).normalize();
+        let orig = orbital_to_ecliptic(pos, omega, incl);
+        let kepler = orbital_to_ecliptic_kepler(pos, omega, incl, 0.0);
+        assert!(
+            approx_eq(orig, kepler),
+            "orig={orig:?} kepler={kepler:?}"
+        );
     }
 }

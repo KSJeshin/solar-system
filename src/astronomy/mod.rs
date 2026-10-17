@@ -1,4 +1,5 @@
 pub mod coordinates;
+pub mod illumination;
 pub mod math;
 pub mod model;
 pub mod orbit;

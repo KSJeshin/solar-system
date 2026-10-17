@@ -1,6 +1,8 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use crate::astronomy::time::constants::AU_M;
+use crate::information::CurrentMoonPhase;
 use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
 use crate::rendering::orientation::{
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
@@ -9,7 +11,7 @@ use crate::rendering::orientation::{
     TropicsLatLinesVisible,
 };
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN};
-use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SliderDragActive};
+use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
 use super::time::TooltipText;
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -23,6 +25,7 @@ pub enum ActiveControlTab {
     View,
     Bodies,
     Controls,
+    Info,
 }
 
 // ── Marker components ─────────────────────────────────────────────────────────
@@ -41,6 +44,7 @@ pub enum ControlTab {
     View,
     Bodies,
     Controls,
+    Info,
 }
 
 #[derive(Component)]
@@ -90,6 +94,9 @@ pub struct DraggingBodySlider(pub Option<BodySizeSlider>);
 #[derive(Component, Clone, Copy, PartialEq)]
 pub struct MoonModeButton(pub MoonRotationMode);
 
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct ModelKindButton(pub SimModelKind);
+
 #[derive(Component)]
 pub struct MoonPeriodSlider;
 
@@ -104,6 +111,17 @@ pub struct DraggingMoonPeriod(pub bool);
 
 #[derive(Component)]
 pub struct BodySizeFill(pub BodySizeSlider);
+
+/// Tags a text node in the Info tab that shows a dynamic value.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum InfoValue {
+    PhaseName,
+    Illuminated,
+    Elongation,
+    EarthSunMkm,
+    EarthSunAu,
+    EarthMoonKm,
+}
 
 #[derive(Component)]
 pub struct BodySizeLabel(pub BodySizeSlider);
@@ -182,6 +200,7 @@ pub fn spawn_control_panel(mut commands: Commands) {
                             spawn_tab_button(tabs, ControlTab::View,    "View",  true);
                             spawn_tab_button(tabs, ControlTab::Bodies,  "Body",  false);
                             spawn_tab_button(tabs, ControlTab::Controls,"Keys",  false);
+                            spawn_tab_button(tabs, ControlTab::Info,    "Info",  false);
                         });
 
                     // ── Content area ──────────────────────────────────────────
@@ -232,6 +251,44 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 TabContent(ControlTab::Bodies),
                             ))
                             .with_children(|c| {
+                                // ── Model selector ───────────────────────────
+                                c.spawn((
+                                    Text::new("Model"),
+                                    TextFont { font_size: 10.0, ..default() },
+                                    TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+                                ));
+                                c.spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    column_gap: Val::Px(4.0),
+                                    ..default()
+                                })
+                                .with_children(|row| {
+                                    for (label, kind, active, tip) in [
+                                        ("Circular", SimModelKind::Learning,  true,  "Circular orbits — constant angular velocity (educational)"),
+                                        ("Elliptic", SimModelKind::Realistic, false, "Keplerian elliptical orbits — varying speed (accurate)"),
+                                    ] {
+                                        row.spawn((
+                                            Button,
+                                            Node {
+                                                padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                                                justify_content: JustifyContent::Center,
+                                                align_items: AlignItems::Center,
+                                                ..default()
+                                            },
+                                            BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() }),
+                                            ModelKindButton(kind),
+                                            TooltipText(tip),
+                                        ))
+                                        .with_children(|b| {
+                                            b.spawn((
+                                                Text::new(label),
+                                                TextFont { font_size: 10.0, ..default() },
+                                                TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                                            ));
+                                        });
+                                    }
+                                });
+
                                 c.spawn((
                                     Text::new("Surface Mode"),
                                     TextFont { font_size: 10.0, ..default() },
@@ -299,6 +356,31 @@ pub fn spawn_control_panel(mut commands: Commands) {
                             ))
                             .with_children(|c| {
                                 spawn_controls_ref(c);
+                            });
+
+                            // Info tab (hidden initially)
+                            area.spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    padding: UiRect::all(Val::Px(8.0)),
+                                    row_gap: Val::Px(6.0),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                TabContent(ControlTab::Info),
+                            ))
+                            .with_children(|c| {
+                                spawn_info_section_header(c, "Moon Phase");
+                                spawn_info_row(c, "Phase",    InfoValue::PhaseName);
+                                spawn_info_row(c, "Illum.",   InfoValue::Illuminated);
+                                spawn_info_row(c, "Elongat.", InfoValue::Elongation);
+                                spawn_info_section_header(c, "Distances");
+                                spawn_info_row(c, "Earth-Sun",  InfoValue::EarthSunMkm);
+                                spawn_info_row(c, "",           InfoValue::EarthSunAu);
+                                spawn_info_row(c, "Earth-Moon", InfoValue::EarthMoonKm);
+                                spawn_info_section_header(c, "Periods (ref)");
+                                spawn_info_static_row(c, "Synodic",   "29.53 d");
+                                spawn_info_static_row(c, "Sidereal",  "27.32 d");
                             });
                         });
                 });
@@ -571,6 +653,59 @@ fn spawn_controls_ref(parent: &mut ChildBuilder) {
     }
 }
 
+fn spawn_info_section_header(parent: &mut ChildBuilder, title: &str) {
+    parent.spawn((
+        Text::new(title),
+        TextFont { font_size: 10.0, ..default() },
+        TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+    ));
+}
+
+fn spawn_info_row(parent: &mut ChildBuilder, label: &str, value_kind: InfoValue) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Text::new(label),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(Color::srgb(0.58, 0.62, 0.76)),
+            ));
+            row.spawn((
+                Text::new("—"),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                value_kind,
+            ));
+        });
+}
+
+fn spawn_info_static_row(parent: &mut ChildBuilder, label: &str, value: &str) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Text::new(label),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(Color::srgb(0.58, 0.62, 0.76)),
+            ));
+            row.spawn((
+                Text::new(value),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(Color::srgb(0.72, 0.76, 0.90)),
+            ));
+        });
+}
+
 /// Fraction (0–1) for sliders inside the right control panel.
 /// Uses layout constants to avoid GlobalTransform physical-pixel / logical-pixel
 /// mismatch on Retina/HiDPI displays (same approach as time_slider_fraction).
@@ -629,6 +764,7 @@ pub fn tab_button_system(
                 ControlTab::View     => ActiveControlTab::View,
                 ControlTab::Bodies   => ActiveControlTab::Bodies,
                 ControlTab::Controls => ActiveControlTab::Controls,
+                ControlTab::Info     => ActiveControlTab::Info,
             };
         }
     }
@@ -647,6 +783,7 @@ pub fn update_tab_display(
             (ControlTab::View,     ActiveControlTab::View)     => true,
             (ControlTab::Bodies,   ActiveControlTab::Bodies)   => true,
             (ControlTab::Controls, ActiveControlTab::Controls) => true,
+            (ControlTab::Info,     ActiveControlTab::Info)     => true,
             _ => false,
         };
         *bg = BackgroundColor(if is_active { bg_tab_active() } else { bg_tab_inactive() });
@@ -656,6 +793,7 @@ pub fn update_tab_display(
             (ControlTab::View,     ActiveControlTab::View)     => true,
             (ControlTab::Bodies,   ActiveControlTab::Bodies)   => true,
             (ControlTab::Controls, ActiveControlTab::Controls) => true,
+            (ControlTab::Info,     ActiveControlTab::Info)     => true,
             _ => false,
         };
         node.display = if visible { Display::Flex } else { Display::None };
@@ -967,5 +1105,43 @@ pub fn update_surface_mode_ui(
     if !mode.is_changed() { return; }
     for (btn, mut bg) in buttons.iter_mut() {
         *bg = BackgroundColor(if btn.0 == *mode { bg_tab_active() } else { bg_tab_inactive() });
+    }
+}
+
+pub fn model_kind_button_system(
+    mut buttons: Query<(&Interaction, &ModelKindButton), Changed<Interaction>>,
+    mut model_kind: ResMut<SimModelKind>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            *model_kind = btn.0;
+        }
+    }
+}
+
+pub fn update_model_kind_ui(
+    model_kind: Res<SimModelKind>,
+    mut buttons: Query<(&ModelKindButton, &mut BackgroundColor)>,
+) {
+    if !model_kind.is_changed() { return; }
+    for (btn, mut bg) in buttons.iter_mut() {
+        *bg = BackgroundColor(if btn.0 == *model_kind { bg_tab_active() } else { bg_tab_inactive() });
+    }
+}
+
+pub fn update_info_display(
+    moon_phase: Res<CurrentMoonPhase>,
+    mut fields: Query<(&InfoValue, &mut Text)>,
+) {
+    let d = &moon_phase.0;
+    for (kind, mut text) in fields.iter_mut() {
+        *text = Text::new(match kind {
+            InfoValue::PhaseName    => d.phase.name().to_string(),
+            InfoValue::Illuminated  => format!("{:.1}%", d.illuminated_fraction * 100.0),
+            InfoValue::Elongation   => format!("{:.1} deg", d.elongation_deg),
+            InfoValue::EarthSunMkm  => format!("{:.1} Mkm", d.earth_sun_dist_m / 1.0e9),
+            InfoValue::EarthSunAu   => format!("{:.4} AU", d.earth_sun_dist_m / AU_M),
+            InfoValue::EarthMoonKm  => format!("{:.0} km", d.earth_moon_dist_m / 1000.0),
+        });
     }
 }
