@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::time::{calendar::sim_time_to_date, SimTime};
+use crate::astronomy::time::constants::{EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_SIDEREAL_YEAR_S};
 use crate::simulation::clock::MasterClock;
 use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SliderDragActive};
 
@@ -68,6 +69,28 @@ pub enum SelectedRotBody {
     #[default]
     Earth,
     Moon,
+}
+
+/// Identifies which equinox/solstice a season quick-jump button targets.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub enum SeasonKind {
+    VernalEquinox,
+    SummerSolstice,
+    AutumnalEquinox,
+    WinterSolstice,
+}
+
+impl SeasonKind {
+    /// Target Earth heliocentric ecliptic longitude (radians) for each season.
+    fn earth_lon_rad(self) -> f64 {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        match self {
+            Self::VernalEquinox   => PI,            // Earth at 180°, Sun at 0°
+            Self::SummerSolstice  => PI + FRAC_PI_2, // Earth at 270°, Sun at 90°
+            Self::AutumnalEquinox => 0.0,           // Earth at 0°, Sun at 180°
+            Self::WinterSolstice  => FRAC_PI_2,     // Earth at 90°, Sun at 270°
+        }
+    }
 }
 
 #[derive(Resource, Default)]
@@ -345,6 +368,31 @@ pub fn spawn_time_ui(mut commands: Commands) {
                                 RotDegreeLabel,
                             ));
                         });
+
+                    // ── Row 4: equinox / solstice quick jumps ─────────────────
+                    content
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(5.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            row.spawn((
+                                Text::new("Jump"),
+                                TextFont { font_size: 11.0, ..default() },
+                                TextColor(Color::srgb(0.6, 0.65, 0.78)),
+                                Node { width: Val::Px(28.0), ..default() },
+                            ));
+                            spawn_season_button(row, SeasonKind::VernalEquinox,   "VE",
+                                "Jump to nearest Vernal Equinox (~Mar 20) — Sun crosses equator northward");
+                            spawn_season_button(row, SeasonKind::SummerSolstice,  "SS",
+                                "Jump to nearest Summer Solstice (~Jun 21) — Sun at maximum northern declination");
+                            spawn_season_button(row, SeasonKind::AutumnalEquinox, "AE",
+                                "Jump to nearest Autumnal Equinox (~Sep 22) — Sun crosses equator southward");
+                            spawn_season_button(row, SeasonKind::WinterSolstice,  "WS",
+                                "Jump to nearest Winter Solstice (~Dec 21) — Sun at maximum southern declination");
+                        });
                 });
         });
 }
@@ -379,6 +427,31 @@ fn spawn_rot_body_button(
                 Text::new(label),
                 TextFont { font_size: 10.0, ..default() },
                 TextColor(Color::srgb(0.85, 0.88, 1.0)),
+            ));
+        });
+}
+
+fn spawn_season_button(parent: &mut ChildBuilder, kind: SeasonKind, label: &str, tooltip: &'static str) {
+    parent
+        .spawn((
+            Button,
+            Node {
+                width: Val::Px(32.0),
+                height: Val::Px(20.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.14, 0.22, 0.18)),
+            kind,
+            TooltipText(tooltip),
+            HoverButton,
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Text::new(label),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(Color::srgb(0.65, 0.92, 0.72)),
             ));
         });
 }
@@ -835,5 +908,27 @@ pub fn update_rot_degree_ui(
     }
     for mut text in labels.iter_mut() {
         *text = Text::new(format!("{:3.0} deg", angle));
+    }
+}
+
+/// Jump the simulation clock to the nearest occurrence of an equinox or solstice.
+pub fn season_button_system(
+    mut buttons: Query<(&Interaction, &SeasonKind), Changed<Interaction>>,
+    mut clock: ResMut<MasterClock>,
+) {
+    for (interaction, kind) in buttons.iter_mut() {
+        if *interaction != Interaction::Pressed { continue; }
+        let target_lon = kind.earth_lon_rad();
+        let omega = std::f64::consts::TAU / EARTH_SIDEREAL_YEAR_S;
+        let current_lon = (EARTH_MEAN_LONGITUDE_J2000_RAD + omega * clock.sim_time.seconds)
+            .rem_euclid(std::f64::consts::TAU);
+        let delta = (target_lon - current_lon).rem_euclid(std::f64::consts::TAU);
+        // Choose forward or backward — whichever is closer (within half a year)
+        let dt = if delta <= std::f64::consts::PI {
+            delta / omega
+        } else {
+            (delta - std::f64::consts::TAU) / omega
+        };
+        clock.sim_time = SimTime::from_seconds(clock.sim_time.seconds + dt);
     }
 }

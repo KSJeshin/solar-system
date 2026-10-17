@@ -88,6 +88,14 @@ impl Default for SunPathVisible { fn default() -> Self { Self(false) } }
 pub struct MoonPathVisible(pub bool);
 impl Default for MoonPathVisible { fn default() -> Self { Self(false) } }
 
+#[derive(Resource)]
+pub struct MonthLabelsVisible(pub bool);
+impl Default for MonthLabelsVisible { fn default() -> Self { Self(false) } }
+
+/// Month index 1..=12 for orbit label entities.
+#[derive(Component, Clone, Copy)]
+pub struct MonthLabel(pub u8);
+
 /// Width in logical pixels occupied by the right control panel.
 /// Updated by the UI panel toggle system so the orb stays in the top-right
 /// corner of the available 3-D viewport area.

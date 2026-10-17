@@ -8,8 +8,8 @@ use crate::observer::ObserverAltAz;
 use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
 use crate::rendering::orientation::{
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
-    GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MoonPathVisible,
-    ObserverLatDeg, ObserverLonDeg, ObserverVisible, OrientationVisible,
+    GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MonthLabelsVisible,
+    MoonPathVisible, ObserverLatDeg, ObserverLonDeg, ObserverVisible, OrientationVisible,
     OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible,
     TerminatorVisible, TropicsLatLinesVisible,
 };
@@ -79,6 +79,7 @@ pub enum ToggleKind {
     Horizon,
     SunPath,
     MoonPath,
+    MonthLabels,
 }
 
 #[derive(Component)]
@@ -272,6 +273,7 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_toggle_row(c, "Horizon",    ToggleKind::Horizon,         false, "Show / hide horizon ring at observer position");
                                 spawn_toggle_row(c, "Sun Path",   ToggleKind::SunPath,         false, "Show / hide Sun sky-path arc (±12 h)");
                                 spawn_toggle_row(c, "Moon Path",  ToggleKind::MoonPath,        false, "Show / hide Moon sky-path arc (±12 h)");
+                                spawn_toggle_row(c, "Months",     ToggleKind::MonthLabels,     false, "Show / hide month labels around Earth's orbit (L-03)");
                             });
 
                             // Bodies tab (hidden initially)
@@ -985,6 +987,7 @@ pub struct AllVisiblesMut<'w> {
     pub horizon:      ResMut<'w, HorizonVisible>,
     pub sun_path:     ResMut<'w, SunPathVisible>,
     pub moon_path:    ResMut<'w, MoonPathVisible>,
+    pub month_labels: ResMut<'w, MonthLabelsVisible>,
 }
 
 pub fn toggle_button_system(
@@ -1012,6 +1015,7 @@ pub fn toggle_button_system(
                 ToggleKind::Horizon         => vis.horizon.0         = !vis.horizon.0,
                 ToggleKind::SunPath         => vis.sun_path.0        = !vis.sun_path.0,
                 ToggleKind::MoonPath        => vis.moon_path.0       = !vis.moon_path.0,
+                ToggleKind::MonthLabels     => vis.month_labels.0    = !vis.month_labels.0,
             }
         }
     }
@@ -1050,10 +1054,17 @@ pub struct Phase7Visibles<'w> {
     pub moon_path: Res<'w, MoonPathVisible>,
 }
 
+/// Bundle of the 1 visibility resource added in Phase 8.
+#[derive(SystemParam)]
+pub struct Phase8Visibles<'w> {
+    pub month_labels: Res<'w, MonthLabelsVisible>,
+}
+
 pub fn update_toggle_buttons(
     orig: OrigVisibles,
     p4: Phase4Visibles,
     p7: Phase7Visibles,
+    p8: Phase8Visibles,
     mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
     mut texts: Query<(&ToggleButtonText, &mut Text)>,
 ) {
@@ -1075,27 +1086,29 @@ pub fn update_toggle_buttons(
         && !p7.horizon.is_changed()
         && !p7.sun_path.is_changed()
         && !p7.moon_path.is_changed()
+        && !p8.month_labels.is_changed()
     {
         return;
     }
-    let labels_on     = orig.labels.0;
-    let orient_on     = orig.orientation.0;
-    let orbits_on     = orig.orbits.0;
-    let body_lines_on = orig.body_lines.0;
-    let rotax_on      = orig.rot_axes.0;
-    let equator_on    = orig.equator.0;
-    let term_on       = orig.terminator.0;
-    let iref_on       = orig.inertial.0;
-    let rays_on       = orig.sun_rays.0;
-    let obs_on        = orig.observer.0;
-    let tropics_on    = p4.tropics.0;
-    let geo_grid_on   = p4.geo_grid.0;
-    let ecliptic_on   = p4.ecliptic.0;
-    let earth_eq_on   = p4.earth_eq.0;
-    let lun_nodes_on  = p4.lun_nodes.0;
-    let horizon_on    = p7.horizon.0;
-    let sun_path_on   = p7.sun_path.0;
-    let moon_path_on  = p7.moon_path.0;
+    let labels_on      = orig.labels.0;
+    let orient_on      = orig.orientation.0;
+    let orbits_on      = orig.orbits.0;
+    let body_lines_on  = orig.body_lines.0;
+    let rotax_on       = orig.rot_axes.0;
+    let equator_on     = orig.equator.0;
+    let term_on        = orig.terminator.0;
+    let iref_on        = orig.inertial.0;
+    let rays_on        = orig.sun_rays.0;
+    let obs_on         = orig.observer.0;
+    let tropics_on     = p4.tropics.0;
+    let geo_grid_on    = p4.geo_grid.0;
+    let ecliptic_on    = p4.ecliptic.0;
+    let earth_eq_on    = p4.earth_eq.0;
+    let lun_nodes_on   = p4.lun_nodes.0;
+    let horizon_on     = p7.horizon.0;
+    let sun_path_on    = p7.sun_path.0;
+    let moon_path_on   = p7.moon_path.0;
+    let month_labels_on = p8.month_labels.0;
 
     for (kind, mut bg) in buttons.iter_mut() {
         let on = match kind {
@@ -1117,6 +1130,7 @@ pub fn update_toggle_buttons(
             ToggleKind::Horizon         => horizon_on,
             ToggleKind::SunPath         => sun_path_on,
             ToggleKind::MoonPath        => moon_path_on,
+            ToggleKind::MonthLabels     => month_labels_on,
         };
         *bg = BackgroundColor(if on { bg_toggle_on() } else { bg_toggle_off() });
     }
@@ -1140,6 +1154,7 @@ pub fn update_toggle_buttons(
             ToggleKind::Horizon         => horizon_on,
             ToggleKind::SunPath         => sun_path_on,
             ToggleKind::MoonPath        => moon_path_on,
+            ToggleKind::MonthLabels     => month_labels_on,
         };
         *text = Text::new(if on { "ON" } else { "OFF" });
     }

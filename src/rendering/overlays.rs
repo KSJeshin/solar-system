@@ -1,17 +1,22 @@
 use std::f32::consts::{PI, TAU};
 use bevy::gizmos::config::GizmoConfigGroup;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use crate::astronomy::coordinates::{altitude_azimuth, observer_local_frame};
 use crate::astronomy::model::body_state::BodyId;
-use crate::astronomy::time::constants::{MOON_ASCENDING_NODE_J2000_RAD, MOON_INCLINATION_RAD};
+use crate::astronomy::time::constants::{
+    EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_SEMI_MAJOR_AXIS_M, EARTH_SIDEREAL_YEAR_S,
+    MOON_ASCENDING_NODE_J2000_RAD, MOON_INCLINATION_RAD,
+};
 use crate::astronomy::time::SimTime;
+use bevy::math::DVec3;
 use crate::simulation::state::{ActiveModel, CurrentSimState};
 use super::bodies::BodyMarker;
 use super::scale::ScaleConfig;
 use super::orientation::{
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
-    GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MoonPathVisible,
-    OrbitsVisible, RotationAxesVisible, SunPathVisible,
+    GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MonthLabel,
+    MonthLabelsVisible, MoonPathVisible, OrbitsVisible, RotationAxesVisible, SunPathVisible,
     SunRaysVisible, ObserverVisible, ObserverLatDeg, ObserverLonDeg, TerminatorVisible,
     TropicsLatLinesVisible,
 };
@@ -507,21 +512,41 @@ pub fn draw_horizon(
     if !visible.0 || frame.earth_r < 1e-6 {
         return;
     }
-    let ring_r = frame.earth_r * 0.35;
-    draw_ring(&mut gizmos, frame.position, frame.zenith, ring_r, 72, Color::srgba(0.30, 0.85, 0.55, 0.45));
+    let arc_r = frame.earth_r * 2.2; // same radius as body path arc
 
-    let spoke = frame.earth_r * 0.08;
-    let n_tip = frame.position + frame.north * ring_r;
-    let e_tip = frame.position + frame.east * ring_r;
-    let s_tip = frame.position - frame.north * ring_r;
-    let w_tip = frame.position - frame.east * ring_r;
-    gizmos.line(n_tip, n_tip + frame.north * spoke, Color::srgb(0.4, 0.5, 1.0));
-    gizmos.line(e_tip, e_tip + frame.east * spoke, Color::srgb(1.0, 0.9, 0.2));
-    gizmos.line(s_tip, s_tip - frame.north * spoke, Color::srgb(1.0, 0.4, 0.3));
-    gizmos.line(w_tip, w_tip - frame.east * spoke, Color::srgb(1.0, 0.6, 0.2));
+    // Horizon ring at the tangent plane, cardinal tick marks
+    draw_ring(&mut gizmos, frame.position, frame.zenith, arc_r, 72, Color::srgba(0.30, 0.85, 0.55, 0.35));
+    let tick = arc_r * 0.08;
+    for (dir, color) in [
+        ( frame.north, Color::srgb(0.4, 0.65, 1.0)),
+        ( frame.east,  Color::srgb(0.85, 0.85, 0.85)),
+        (-frame.north, Color::srgb(1.0, 0.4, 0.3)),
+        (-frame.east,  Color::srgb(0.85, 0.85, 0.85)),
+    ] {
+        let tip = frame.position + dir * arc_r;
+        gizmos.line(tip, tip + dir * tick, color);
+    }
+
+    // Local meridian: arc from south horizon through zenith to north horizon
+    let segs = 36_u32;
+    for i in 0..segs {
+        let t0 = i as f32 / segs as f32 * PI;       // 0 = south, PI/2 = zenith, PI = north
+        let t1 = (i + 1) as f32 / segs as f32 * PI;
+        // south → zenith → north as pitch goes 0→90→0 from south to north
+        let dir0 = (-frame.north * t0.cos() + frame.zenith * t0.sin()).normalize();
+        let dir1 = (-frame.north * t1.cos() + frame.zenith * t1.sin()).normalize();
+        gizmos.line(
+            frame.position + dir0 * arc_r,
+            frame.position + dir1 * arc_r,
+            Color::srgba(0.55, 0.75, 0.55, 0.25),
+        );
+    }
+
+    // Zenith marker: small circle at the top of the dome
+    draw_ring(&mut gizmos, frame.position + frame.zenith * arc_r, frame.zenith, arc_r * 0.03, 12, Color::srgba(0.55, 0.85, 0.55, 0.55));
 }
 
-/// Sun and Moon sky-path arcs sampled ±12 h around the current time.
+/// Sun and Moon sky-path arcs: 25 hourly samples spanning the current solar day.
 pub fn draw_body_paths(
     mut gizmos: Gizmos,
     sun_path_visible: Res<SunPathVisible>,
@@ -538,55 +563,171 @@ pub fn draw_body_paths(
     let arc_r = frame.earth_r * 2.2;
     let t0 = sim_state.0.time.seconds;
 
-    for i in 0..=12_i32 {
-        let dt = (i - 6) as f64 * 7200.0; // 13 samples: -12h … +12h in 2h steps
+    // 25 samples: -12 h … +12 h in 1 h steps
+    const N: i32 = 25;
+    let mut sun_prev: Option<(Vec3, f64)> = None;
+    let mut moon_prev: Option<(Vec3, f64)> = None;
+
+    for i in 0..N {
+        let dt = (i - N / 2) as f64 * 3600.0;
         let t = SimTime::from_seconds(t0 + dt);
         let s = active_model.0.evaluate(t);
 
         let (zen, nor, eas) = observer_local_frame(lat_deg.0, lon_deg.0, s.earth.orientation);
-
-        // Convert ecliptic frame vectors to Bevy world frame (x,y,z)_ecl → (x,z,-y)_bevy
         let zenith_b = Vec3::new(zen.x as f32,  zen.z as f32, -zen.y as f32);
         let north_b  = Vec3::new(nor.x as f32,  nor.z as f32, -nor.y as f32);
         let east_b   = Vec3::new(eas.x as f32,  eas.z as f32, -eas.y as f32);
 
-        if sun_path_visible.0 {
-            let sun_dir_ecl = (s.sun.position_m - s.earth.position_m).normalize();
-            let (alt, az) = altitude_azimuth(sun_dir_ecl, zen, nor, eas);
-            if alt > -5.0 {
-                let yaw = az.to_radians() as f32;
-                let pitch = alt.to_radians() as f32;
-                let dir = north_b * pitch.cos() * yaw.cos()
+        let sky_point = |alt_deg: f64, az_deg: f64| -> Vec3 {
+            let yaw   = az_deg.to_radians() as f32;
+            let pitch = alt_deg.to_radians() as f32;
+            frame.position
+                + (north_b * pitch.cos() * yaw.cos()
                     + east_b * pitch.cos() * yaw.sin()
-                    + zenith_b * pitch.sin();
-                let pt = frame.position + dir.normalize() * arc_r;
-                let dot_r = arc_r * 0.04;
-                let alpha = if alt > 0.0 { 0.7_f32 } else { 0.2_f32 };
-                draw_small_dot(&mut gizmos, pt, dir.normalize(), dot_r, Color::srgba(1.0, 0.7, 0.15, alpha));
+                    + zenith_b * pitch.sin())
+                .normalize()
+                * arc_r
+        };
+
+        if sun_path_visible.0 {
+            let sun_dir = (s.sun.position_m - s.earth.position_m).normalize();
+            let (alt, az) = altitude_azimuth(sun_dir, zen, nor, eas);
+            let pt = sky_point(alt, az);
+            if let Some((prev_pt, prev_alt)) = sun_prev {
+                // Draw line segment above the below-horizon threshold
+                if alt > -8.0 || prev_alt > -8.0 {
+                    let alpha = if alt > 0.0 && prev_alt > 0.0 { 0.75_f32 } else { 0.25 };
+                    gizmos.line(prev_pt, pt, Color::srgba(1.0, 0.75, 0.15, alpha));
+                }
             }
+            sun_prev = Some((pt, alt));
         }
 
         if moon_path_visible.0 {
-            let moon_dir_ecl = (s.moon.position_m - s.earth.position_m).normalize();
-            let (alt, az) = altitude_azimuth(moon_dir_ecl, zen, nor, eas);
-            if alt > -5.0 {
-                let yaw = az.to_radians() as f32;
-                let pitch = alt.to_radians() as f32;
-                let dir = north_b * pitch.cos() * yaw.cos()
-                    + east_b * pitch.cos() * yaw.sin()
-                    + zenith_b * pitch.sin();
-                let pt = frame.position + dir.normalize() * arc_r;
-                let dot_r = arc_r * 0.04;
-                let alpha = if alt > 0.0 { 0.7_f32 } else { 0.2_f32 };
-                draw_small_dot(&mut gizmos, pt, dir.normalize(), dot_r, Color::srgba(0.55, 0.65, 0.95, alpha));
+            let moon_dir = (s.moon.position_m - s.earth.position_m).normalize();
+            let (alt, az) = altitude_azimuth(moon_dir, zen, nor, eas);
+            let pt = sky_point(alt, az);
+            if let Some((prev_pt, prev_alt)) = moon_prev {
+                if alt > -8.0 || prev_alt > -8.0 {
+                    let alpha = if alt > 0.0 && prev_alt > 0.0 { 0.75_f32 } else { 0.25 };
+                    gizmos.line(prev_pt, pt, Color::srgba(0.55, 0.68, 0.95, alpha));
+                }
             }
+            moon_prev = Some((pt, alt));
         }
+    }
+
+    // Current-position dot for each visible body
+    let s_now = &sim_state.0;
+    let (zen, nor, eas) = observer_local_frame(lat_deg.0, lon_deg.0, s_now.earth.orientation);
+    let zenith_b = Vec3::new(zen.x as f32, zen.z as f32, -zen.y as f32);
+    let north_b  = Vec3::new(nor.x as f32, nor.z as f32, -nor.y as f32);
+    let east_b   = Vec3::new(eas.x as f32, eas.z as f32, -eas.y as f32);
+    let sky_now = |alt_deg: f64, az_deg: f64| -> Vec3 {
+        let yaw = az_deg.to_radians() as f32;
+        let pitch = alt_deg.to_radians() as f32;
+        frame.position
+            + (north_b * pitch.cos() * yaw.cos()
+                + east_b * pitch.cos() * yaw.sin()
+                + zenith_b * pitch.sin())
+            .normalize()
+            * arc_r
+    };
+
+    if sun_path_visible.0 {
+        let sun_dir = (s_now.sun.position_m - s_now.earth.position_m).normalize();
+        let (alt, az) = altitude_azimuth(sun_dir, zen, nor, eas);
+        let pt = sky_now(alt, az);
+        let normal = (pt - frame.position).normalize();
+        draw_ring(&mut gizmos, pt, normal, arc_r * 0.045, 12, Color::srgba(1.0, 0.9, 0.3, 0.95));
+    }
+
+    if moon_path_visible.0 {
+        let moon_dir = (s_now.moon.position_m - s_now.earth.position_m).normalize();
+        let (alt, az) = altitude_azimuth(moon_dir, zen, nor, eas);
+        let pt = sky_now(alt, az);
+        let normal = (pt - frame.position).normalize();
+        draw_ring(&mut gizmos, pt, normal, arc_r * 0.04, 12, Color::srgba(0.7, 0.8, 1.0, 0.95));
     }
 }
 
-/// Draw a small dot (flat ring) at a sky position for body path markers.
-fn draw_small_dot(gizmos: &mut Gizmos, center: Vec3, normal: Vec3, radius: f32, color: Color) {
-    draw_ring(gizmos, center, normal, radius, 8, color);
+// ── Month orbit labels ────────────────────────────────────────────────────────
+
+/// Seconds since J2000 for the 15th of each month in year 2000 (non-leap year mid-month).
+const MONTH_MID_SECONDS: [(u8, f64); 12] = [
+    (1,  14.0 * 86400.0),   // Jan 15
+    (2,  45.0 * 86400.0),   // Feb 15
+    (3,  74.0 * 86400.0),   // Mar 15
+    (4, 105.0 * 86400.0),   // Apr 15
+    (5, 135.0 * 86400.0),   // May 15
+    (6, 166.0 * 86400.0),   // Jun 15
+    (7, 196.0 * 86400.0),   // Jul 15
+    (8, 227.0 * 86400.0),   // Aug 15
+    (9, 258.0 * 86400.0),   // Sep 15
+    (10, 288.0 * 86400.0),  // Oct 15
+    (11, 319.0 * 86400.0),  // Nov 15
+    (12, 349.0 * 86400.0),  // Dec 15
+];
+
+const MONTH_NAMES: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+pub fn spawn_month_labels(mut commands: Commands) {
+    for (i, name) in MONTH_NAMES.iter().enumerate() {
+        commands.spawn((
+            Text::new(*name),
+            TextFont { font_size: 11.0, ..default() },
+            TextColor(Color::srgba(0.75, 0.85, 0.65, 0.85)),
+            Node { position_type: PositionType::Absolute, ..default() },
+            ZIndex(180),
+            Visibility::Hidden,
+            MonthLabel((i + 1) as u8),
+        ));
+    }
+}
+
+pub fn update_month_labels(
+    visible: Res<MonthLabelsVisible>,
+    scale: Res<ScaleConfig>,
+    camera_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut labels: Query<(&MonthLabel, &mut Node, &mut Visibility)>,
+) {
+    if !visible.0 {
+        for (_, _, mut v) in labels.iter_mut() { *v = Visibility::Hidden; }
+        return;
+    }
+    let Ok((camera, cam_gt)) = camera_q.get_single() else { return };
+    let Ok(window) = windows.get_single() else { return };
+    let win_size = Vec2::new(window.width(), window.height());
+
+    let omega = std::f64::consts::TAU / EARTH_SIDEREAL_YEAR_S;
+    // Place labels 1.12× orbit radius out so they clear the orbit ring
+    let label_r_factor = 1.12_f64;
+
+    for (month_label, mut node, mut vis) in labels.iter_mut() {
+        let idx = (month_label.0 - 1) as usize;
+        let (_, t_secs) = MONTH_MID_SECONDS[idx];
+        let theta = EARTH_MEAN_LONGITUDE_J2000_RAD + omega * t_secs;
+        let ecl_pos = DVec3::new(
+            theta.cos() * EARTH_SEMI_MAJOR_AXIS_M * label_r_factor,
+            theta.sin() * EARTH_SEMI_MAJOR_AXIS_M * label_r_factor,
+            0.0,
+        );
+        let world_pos = scale.ecliptic_to_bevy(ecl_pos);
+        match camera.world_to_viewport(cam_gt, world_pos) {
+            Ok(vp) if vp.x > 10.0 && vp.y > 10.0
+                   && vp.x < win_size.x - 10.0
+                   && vp.y < win_size.y - 10.0 => {
+                node.left = Val::Px(vp.x - 10.0);
+                node.top  = Val::Px(vp.y - 6.0);
+                *vis = Visibility::Inherited;
+            }
+            _ => { *vis = Visibility::Hidden; }
+        }
+    }
 }
 
 fn draw_lat_circle(gizmos: &mut Gizmos, center: Vec3, north: Vec3, body_r: f32, lat_rad: f32, color: Color) {

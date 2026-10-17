@@ -15,8 +15,9 @@ use controls::{
     DraggingObserverSlider,
 };
 use time::{
-    bottom_panel_toggle, button_hover_system, clock_button_system, slider_interaction,
-    spawn_time_ui, spawn_tooltip, tooltip_system, update_bottom_panel_visibility, update_time_ui,
+    bottom_panel_toggle, button_hover_system, clock_button_system, season_button_system,
+    slider_interaction, spawn_time_ui, spawn_tooltip, tooltip_system,
+    update_bottom_panel_visibility, update_time_ui,
     rot_body_button_system, rot_degree_slider_interaction, update_rot_degree_ui,
     BottomPanelCollapsed, DraggingTimeSlider, DraggingRotDegree, SelectedRotBody,
 };
@@ -50,6 +51,8 @@ impl Plugin for UiPlugin {
                     rot_body_button_system,
                     rot_degree_slider_interaction,
                     update_rot_degree_ui,
+                    // Equinox/solstice quick jumps
+                    season_button_system,
                 ),
             )
             .add_systems(
