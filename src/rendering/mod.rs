@@ -10,11 +10,14 @@ use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, update_labels, La
 use lighting::setup_lighting;
 use orientation::{
     configure_orientation_gizmos, draw_orientation_widget, spawn_orientation_labels,
-    BodyLinesVisible, EquatorVisible, ObserverLatDeg, ObserverLonDeg, ObserverVisible,
-    OrientationBgGizmos, OrientationGizmos, OrientationVisible, OrbitsVisible, RightPanelPx,
-    RotationAxesVisible, SunRaysVisible, TerminatorVisible,
+    BodyLinesVisible, EquatorVisible, InertialRefVisible, ObserverLatDeg, ObserverLonDeg,
+    ObserverVisible, OrientationBgGizmos, OrientationGizmos, OrientationVisible, OrbitsVisible,
+    RightPanelPx, RotationAxesVisible, SunRaysVisible, TerminatorVisible,
 };
-use overlays::{draw_equators, draw_observer, draw_orbit_trails, draw_rotation_axes, draw_sun_rays, draw_terminator};
+use overlays::{
+    draw_equators, draw_inertial_ref, draw_observer, draw_orbit_trails, draw_rotation_axes,
+    draw_sun_rays, draw_terminator,
+};
 use scale::{BodySizeMultipliers, ScaleConfig};
 
 pub struct RenderingPlugin;
@@ -32,6 +35,7 @@ impl Plugin for RenderingPlugin {
             .init_resource::<EquatorVisible>()
             .init_resource::<BodyLinesVisible>()
             .init_resource::<TerminatorVisible>()
+            .init_resource::<InertialRefVisible>()
             .init_resource::<SunRaysVisible>()
             .init_resource::<ObserverVisible>()
             .init_resource::<ObserverLatDeg>()
@@ -56,6 +60,7 @@ impl Plugin for RenderingPlugin {
                     draw_rotation_axes,
                     draw_equators,
                     draw_terminator,
+                    draw_inertial_ref,
                     draw_sun_rays,
                     draw_observer,
                 ),

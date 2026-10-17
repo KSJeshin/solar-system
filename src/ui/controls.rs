@@ -2,8 +2,8 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::rendering::bodies::LabelsVisible;
 use crate::rendering::orientation::{
-    BodyLinesVisible, EquatorVisible, ObserverVisible, OrientationVisible, OrbitsVisible,
-    RightPanelPx, RotationAxesVisible, SunRaysVisible, TerminatorVisible,
+    BodyLinesVisible, EquatorVisible, InertialRefVisible, ObserverVisible, OrientationVisible,
+    OrbitsVisible, RightPanelPx, RotationAxesVisible, SunRaysVisible, TerminatorVisible,
 };
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN};
 use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SliderDragActive};
@@ -55,6 +55,7 @@ pub enum ToggleKind {
     RotAxes,
     Equator,
     Terminator,
+    InertialRef,
     SunRays,
     Observer,
 }
@@ -200,6 +201,7 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_toggle_row(c, "Termintr",   ToggleKind::Terminator,  true,  "Show / hide day/night terminator ring");
                                 spawn_toggle_row(c, "Sun Rays",   ToggleKind::SunRays,     false, "Show / hide sunlight ray lines");
                                 spawn_toggle_row(c, "Observer",   ToggleKind::Observer,    true,  "Show / hide surface observer marker");
+                                spawn_toggle_row(c, "Inert.Ref",  ToggleKind::InertialRef, false, "Show / hide inertial reference direction (vernal equinox — L-02)");
                             });
 
                             // Bodies tab (hidden initially)
@@ -617,21 +619,23 @@ pub fn toggle_button_system(
     mut rot_axes_visible: ResMut<RotationAxesVisible>,
     mut equator_visible: ResMut<EquatorVisible>,
     mut terminator_visible: ResMut<TerminatorVisible>,
+    mut inertial_ref_visible: ResMut<InertialRefVisible>,
     mut sun_rays_visible: ResMut<SunRaysVisible>,
     mut observer_visible: ResMut<ObserverVisible>,
 ) {
     for (interaction, kind) in buttons.iter_mut() {
         if *interaction == Interaction::Pressed {
             match kind {
-                ToggleKind::Labels      => labels_visible.0       = !labels_visible.0,
-                ToggleKind::Orientation => orientation_visible.0  = !orientation_visible.0,
-                ToggleKind::Orbits      => orbits_visible.0       = !orbits_visible.0,
-                ToggleKind::BodyLines   => body_lines_visible.0   = !body_lines_visible.0,
-                ToggleKind::RotAxes     => rot_axes_visible.0     = !rot_axes_visible.0,
-                ToggleKind::Equator     => equator_visible.0      = !equator_visible.0,
-                ToggleKind::Terminator  => terminator_visible.0   = !terminator_visible.0,
-                ToggleKind::SunRays     => sun_rays_visible.0     = !sun_rays_visible.0,
-                ToggleKind::Observer    => observer_visible.0     = !observer_visible.0,
+                ToggleKind::Labels      => labels_visible.0        = !labels_visible.0,
+                ToggleKind::Orientation => orientation_visible.0   = !orientation_visible.0,
+                ToggleKind::Orbits      => orbits_visible.0        = !orbits_visible.0,
+                ToggleKind::BodyLines   => body_lines_visible.0    = !body_lines_visible.0,
+                ToggleKind::RotAxes     => rot_axes_visible.0      = !rot_axes_visible.0,
+                ToggleKind::Equator     => equator_visible.0       = !equator_visible.0,
+                ToggleKind::Terminator  => terminator_visible.0    = !terminator_visible.0,
+                ToggleKind::InertialRef => inertial_ref_visible.0  = !inertial_ref_visible.0,
+                ToggleKind::SunRays     => sun_rays_visible.0      = !sun_rays_visible.0,
+                ToggleKind::Observer    => observer_visible.0      = !observer_visible.0,
             }
         }
     }
@@ -645,6 +649,7 @@ pub fn update_toggle_buttons(
     rot_axes_visible: Res<RotationAxesVisible>,
     equator_visible: Res<EquatorVisible>,
     terminator_visible: Res<TerminatorVisible>,
+    inertial_ref_visible: Res<InertialRefVisible>,
     sun_rays_visible: Res<SunRaysVisible>,
     observer_visible: Res<ObserverVisible>,
     mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
@@ -657,6 +662,7 @@ pub fn update_toggle_buttons(
         && !rot_axes_visible.is_changed()
         && !equator_visible.is_changed()
         && !terminator_visible.is_changed()
+        && !inertial_ref_visible.is_changed()
         && !sun_rays_visible.is_changed()
         && !observer_visible.is_changed()
     {
@@ -669,6 +675,7 @@ pub fn update_toggle_buttons(
     let rotax_on      = rot_axes_visible.0;
     let equator_on    = equator_visible.0;
     let term_on       = terminator_visible.0;
+    let iref_on       = inertial_ref_visible.0;
     let rays_on       = sun_rays_visible.0;
     let obs_on        = observer_visible.0;
 
@@ -681,6 +688,7 @@ pub fn update_toggle_buttons(
             ToggleKind::RotAxes     => rotax_on,
             ToggleKind::Equator     => equator_on,
             ToggleKind::Terminator  => term_on,
+            ToggleKind::InertialRef => iref_on,
             ToggleKind::SunRays     => rays_on,
             ToggleKind::Observer    => obs_on,
         };
@@ -695,6 +703,7 @@ pub fn update_toggle_buttons(
             ToggleKind::RotAxes     => rotax_on,
             ToggleKind::Equator     => equator_on,
             ToggleKind::Terminator  => term_on,
+            ToggleKind::InertialRef => iref_on,
             ToggleKind::SunRays     => rays_on,
             ToggleKind::Observer    => obs_on,
         };

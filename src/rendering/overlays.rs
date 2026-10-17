@@ -3,13 +3,12 @@ use bevy::gizmos::config::GizmoConfigGroup;
 use bevy::prelude::*;
 use crate::astronomy::model::body_state::BodyId;
 use crate::astronomy::time::constants::{MOON_ASCENDING_NODE_J2000_RAD, MOON_INCLINATION_RAD};
-use crate::simulation::clock::MasterClock;
 use crate::simulation::state::CurrentSimState;
 use super::bodies::BodyMarker;
 use super::scale::ScaleConfig;
 use super::orientation::{
-    BodyLinesVisible, EquatorVisible, OrbitsVisible, RotationAxesVisible,
-    TerminatorVisible, SunRaysVisible, ObserverVisible, ObserverLatDeg, ObserverLonDeg,
+    BodyLinesVisible, EquatorVisible, InertialRefVisible, OrbitsVisible, RotationAxesVisible,
+    SunRaysVisible, ObserverVisible, ObserverLatDeg, ObserverLonDeg, TerminatorVisible,
 };
 
 pub fn draw_orbit_trails(
@@ -80,11 +79,13 @@ pub fn draw_rotation_axes(
     bodies: Query<(&BodyMarker, &Transform)>,
     sim_state: Res<CurrentSimState>,
     scale: Res<ScaleConfig>,
-    clock: Res<MasterClock>,
 ) {
     if !visible.0 { return; }
     let state     = &sim_state.0;
-    let t_s       = clock.sim_time.seconds; // simulation seconds from J2000.0 (f64)
+    // Use the time baked into sim_state (not the clock) so that the fraction f
+    // and the body positions are always from the same evaluated instant — prevents
+    // a one-frame inconsistency that caused the meridian to flash during fast scrubbing.
+    let t_s       = state.time.seconds;
     let sun_pos   = scale.ecliptic_to_bevy(state.sun.position_m);
     let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
 
@@ -190,6 +191,49 @@ fn draw_orbit_arrow(
     let wing = radius * 0.09;
     gizmos.line(tip, tip - tang * wing + radial * wing * 0.45, color);
     gizmos.line(tip, tip - tang * wing - radial * wing * 0.45, color);
+}
+
+/// Fixed inertial reference arrow from Earth pointing toward the vernal equinox (+X ecliptic).
+/// This direction is fixed relative to the distant stars — it does not rotate with Earth
+/// or change as Earth orbits the Sun. Used in L-02 to show that after one sidereal rotation
+/// the meridian realigns to this arrow (stars), then ~4 min later realigns to the Sun.
+pub fn draw_inertial_ref(
+    mut gizmos: Gizmos,
+    visible: Res<InertialRefVisible>,
+    bodies: Query<(&BodyMarker, &Transform)>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+) {
+    if !visible.0 { return; }
+    let state = &sim_state.0;
+    let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
+
+    let Some((_, earth_transform)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
+    let earth_r = earth_transform.scale.x;
+
+    // Vernal equinox: ecliptic +X → Bevy +X (ecliptic→Bevy permutation: x→x, y→z, z→-y)
+    let inertial_dir = Vec3::X;
+    let arrow_len = earth_r * 5.0;
+    let color     = Color::srgba(0.55, 1.00, 0.72, 0.72); // teal-green
+    let dim_color = Color::srgba(0.55, 1.00, 0.72, 0.30);
+
+    // Shaft
+    let tip  = earth_pos + inertial_dir * arrow_len;
+    let base = earth_pos + inertial_dir * (earth_r * 1.1);
+    gizmos.line(base, tip, color);
+
+    // Arrowhead
+    let head = earth_r * 0.35;
+    let perp = inertial_dir.cross(Vec3::Y).normalize();
+    gizmos.line(tip, tip - inertial_dir * head + perp * head * 0.4, color);
+    gizmos.line(tip, tip - inertial_dir * head - perp * head * 0.4, color);
+
+    // Small label ring at tip
+    draw_ring(&mut gizmos, tip, inertial_dir, earth_r * 0.06, 10, color);
+
+    // Faint back extension so direction is clear when looking from any angle
+    gizmos.line(earth_pos - inertial_dir * (earth_r * 1.1),
+                earth_pos - inertial_dir * (earth_r * 3.0), dim_color);
 }
 
 /// Day/night terminator ring on Earth and Moon.

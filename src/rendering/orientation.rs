@@ -30,6 +30,12 @@ impl Default for BodyLinesVisible { fn default() -> Self { Self(true) } }
 pub struct TerminatorVisible(pub bool);
 impl Default for TerminatorVisible { fn default() -> Self { Self(true) } }
 
+/// Arrow from Earth pointing at the vernal equinox (ecliptic +X), fixed in inertial space.
+/// Used in L-02 to show that one sidereal rotation restores star alignment before solar noon.
+#[derive(Resource)]
+pub struct InertialRefVisible(pub bool);
+impl Default for InertialRefVisible { fn default() -> Self { Self(false) } }
+
 #[derive(Resource)]
 pub struct SunRaysVisible(pub bool);
 impl Default for SunRaysVisible { fn default() -> Self { Self(false) } }
