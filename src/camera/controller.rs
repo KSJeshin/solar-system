@@ -20,3 +20,70 @@ impl Default for OrbitCamera {
         }
     }
 }
+
+/// Which high-level camera mode is active.
+#[derive(Resource, Default, PartialEq, Clone, Copy, Debug)]
+pub enum CameraMode {
+    #[default]
+    Orbit,
+    SurfaceObserver,
+}
+
+/// What the surface observer camera tracks.
+#[derive(Resource, Default, PartialEq, Clone, Copy, Debug)]
+pub enum SurfaceTrack {
+    #[default]
+    Free,
+    Sun,
+    Moon,
+}
+
+/// Yaw/pitch look direction for the surface observer camera.
+#[derive(Resource)]
+pub struct SurfaceLook {
+    /// 0 = North, 90 = East, 180 = South, 270 = West (degrees, clockwise).
+    pub yaw_deg: f32,
+    /// −90 = nadir … 0 = horizon … +90 = zenith; clamped to [−89, 89].
+    pub pitch_deg: f32,
+    pub track: SurfaceTrack,
+    /// Vertical field of view in degrees; changed by scroll wheel. Range [10, 120].
+    pub fov_deg: f32,
+}
+
+impl Default for SurfaceLook {
+    fn default() -> Self {
+        Self {
+            yaw_deg: 0.0,
+            pitch_deg: 5.0,
+            track: SurfaceTrack::Free,
+            fov_deg: 75.0,
+        }
+    }
+}
+
+/// Cardinal direction for a surface compass label.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub enum CompassDir { N, E, S, W }
+
+impl CompassDir {
+    pub fn label(self) -> &'static str {
+        match self { Self::N => "N", Self::E => "E", Self::S => "S", Self::W => "W" }
+    }
+    pub fn color(self) -> bevy::prelude::Color {
+        match self {
+            Self::N => bevy::prelude::Color::srgb(0.4, 0.9, 1.0),
+            Self::E | Self::W => bevy::prelude::Color::srgb(0.85, 0.85, 0.85),
+            Self::S => bevy::prelude::Color::srgb(1.0, 0.55, 0.45),
+        }
+    }
+}
+
+/// World-space frame of the surface observer, rebuilt each frame from Earth's transform.
+#[derive(Resource, Default)]
+pub struct SurfaceWorldFrame {
+    pub position: Vec3,
+    pub zenith: Vec3,
+    pub north: Vec3,
+    pub east: Vec3,
+    pub earth_r: f32,
+}

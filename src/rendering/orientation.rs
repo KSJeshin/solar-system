@@ -76,6 +76,18 @@ impl Default for EarthEqPlaneVisible { fn default() -> Self { Self(false) } }
 pub struct LunarNodesVisible(pub bool);
 impl Default for LunarNodesVisible { fn default() -> Self { Self(false) } }
 
+#[derive(Resource)]
+pub struct HorizonVisible(pub bool);
+impl Default for HorizonVisible { fn default() -> Self { Self(false) } }
+
+#[derive(Resource)]
+pub struct SunPathVisible(pub bool);
+impl Default for SunPathVisible { fn default() -> Self { Self(false) } }
+
+#[derive(Resource)]
+pub struct MoonPathVisible(pub bool);
+impl Default for MoonPathVisible { fn default() -> Self { Self(false) } }
+
 /// Width in logical pixels occupied by the right control panel.
 /// Updated by the UI panel toggle system so the orb stays in the top-right
 /// corner of the available 3-D viewport area.

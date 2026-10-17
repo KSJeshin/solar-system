@@ -2,13 +2,16 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::time::constants::AU_M;
+use crate::camera::controller::{CameraMode, SurfaceLook};
 use crate::information::CurrentMoonPhase;
+use crate::observer::ObserverAltAz;
 use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
 use crate::rendering::orientation::{
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
-    GeoGridVisible, InertialRefVisible, LunarNodesVisible, ObserverVisible, OrientationVisible,
-    OrbitsVisible, RightPanelPx, RotationAxesVisible, SunRaysVisible, TerminatorVisible,
-    TropicsLatLinesVisible,
+    GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MoonPathVisible,
+    ObserverLatDeg, ObserverLonDeg, ObserverVisible, OrientationVisible,
+    OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible,
+    TerminatorVisible, TropicsLatLinesVisible,
 };
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN};
 use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
@@ -73,6 +76,9 @@ pub enum ToggleKind {
     EclipticPlane,
     EarthEqPlane,
     LunarNodes,
+    Horizon,
+    SunPath,
+    MoonPath,
 }
 
 #[derive(Component)]
@@ -121,7 +127,33 @@ pub enum InfoValue {
     EarthSunMkm,
     EarthSunAu,
     EarthMoonKm,
+    ObserverLatDisplay,
+    ObserverLonDisplay,
+    SunAlt,
+    SunAz,
+    MoonAlt,
+    MoonAz,
 }
+
+/// Button to switch between Orbit and SurfaceObserver camera modes.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct CameraModeButton(pub CameraMode);
+
+/// Identifies observer lat/lon sliders.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum ObserverSlider { Lat, Lon }
+
+/// Fill node for observer sliders.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct ObserverSliderFill(pub ObserverSlider);
+
+/// Label node for observer sliders.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct ObserverSliderLabel(pub ObserverSlider);
+
+/// Tracks which observer slider is currently being dragged.
+#[derive(Resource, Default)]
+pub struct DraggingObserverSlider(pub Option<ObserverSlider>);
 
 #[derive(Component)]
 pub struct BodySizeLabel(pub BodySizeSlider);
@@ -237,6 +269,9 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_toggle_row(c, "Ecliptic",   ToggleKind::EclipticPlane,   false, "Show / hide ecliptic plane (Earth's orbital plane)");
                                 spawn_toggle_row(c, "Eq.Plane",   ToggleKind::EarthEqPlane,    false, "Show / hide Earth equatorial plane");
                                 spawn_toggle_row(c, "LunNodes",   ToggleKind::LunarNodes,      false, "Show / hide lunar ascending/descending node line");
+                                spawn_toggle_row(c, "Horizon",    ToggleKind::Horizon,         false, "Show / hide horizon ring at observer position");
+                                spawn_toggle_row(c, "Sun Path",   ToggleKind::SunPath,         false, "Show / hide Sun sky-path arc (±12 h)");
+                                spawn_toggle_row(c, "Moon Path",  ToggleKind::MoonPath,        false, "Show / hide Moon sky-path arc (±12 h)");
                             });
 
                             // Bodies tab (hidden initially)
@@ -341,6 +376,23 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 ));
                                 spawn_moon_mode_row(c);
                                 spawn_moon_period_row(c);
+
+                                // ── Camera Mode ──────────────────────────────
+                                c.spawn((
+                                    Text::new("Camera"),
+                                    TextFont { font_size: 10.0, ..default() },
+                                    TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+                                ));
+                                spawn_camera_mode_row(c);
+
+                                // ── Observer ─────────────────────────────────
+                                c.spawn((
+                                    Text::new("Observer"),
+                                    TextFont { font_size: 10.0, ..default() },
+                                    TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+                                ));
+                                spawn_observer_slider_row(c, "Lat", ObserverSlider::Lat, 0.0);
+                                spawn_observer_slider_row(c, "Lon", ObserverSlider::Lon, 0.0);
                             });
 
                             // Controls tab (hidden initially)
@@ -381,6 +433,15 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_info_section_header(c, "Periods (ref)");
                                 spawn_info_static_row(c, "Synodic",   "29.53 d");
                                 spawn_info_static_row(c, "Sidereal",  "27.32 d");
+                                spawn_info_section_header(c, "Observer");
+                                spawn_info_row(c, "Lat",  InfoValue::ObserverLatDisplay);
+                                spawn_info_row(c, "Lon",  InfoValue::ObserverLonDisplay);
+                                spawn_info_section_header(c, "Sun (obs)");
+                                spawn_info_row(c, "Altitude", InfoValue::SunAlt);
+                                spawn_info_row(c, "Azimuth",  InfoValue::SunAz);
+                                spawn_info_section_header(c, "Moon (obs)");
+                                spawn_info_row(c, "Altitude", InfoValue::MoonAlt);
+                                spawn_info_row(c, "Azimuth",  InfoValue::MoonAz);
                             });
                         });
                 });
@@ -605,6 +666,109 @@ fn spawn_moon_period_row(parent: &mut ChildBuilder) {
         });
 }
 
+fn spawn_camera_mode_row(parent: &mut ChildBuilder) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for (label, mode, active, tip) in [
+                ("Orbit",   CameraMode::Orbit,           true,  "Free orbit camera"),
+                ("Surface", CameraMode::SurfaceObserver, false, "View from observer on Earth's surface"),
+            ] {
+                row.spawn((
+                    Button,
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() }),
+                    CameraModeButton(mode),
+                    TooltipText(tip),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(label),
+                        TextFont { font_size: 10.0, ..default() },
+                        TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                    ));
+                });
+            }
+        });
+}
+
+fn spawn_observer_slider_row(
+    parent: &mut ChildBuilder,
+    label: &str,
+    slider: ObserverSlider,
+    initial_val: f64,
+) {
+    let (min, max) = match slider {
+        ObserverSlider::Lat => (-90.0_f64, 90.0_f64),
+        ObserverSlider::Lon => (0.0_f64, 360.0_f64),
+    };
+    let initial_frac = ((initial_val - min) / (max - min)).clamp(0.0, 1.0) as f32;
+    let unit = match slider {
+        ObserverSlider::Lat => "N",
+        ObserverSlider::Lon => "E",
+    };
+
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Text::new(label),
+                    TextFont { font_size: 11.0, ..default() },
+                    TextColor(color_label()),
+                ));
+                row.spawn((
+                    Text::new(format!("{:.1} {}", initial_val, unit)),
+                    TextFont { font_size: 10.0, ..default() },
+                    TextColor(Color::srgb(0.72, 0.76, 0.90)),
+                    ObserverSliderLabel(slider),
+                ));
+            });
+
+            col.spawn((
+                Button,
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(10.0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(bg_slider()),
+                slider,
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    Node {
+                        width: Val::Percent(initial_frac * 100.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(bg_slider_fill()),
+                    ObserverSliderFill(slider),
+                ));
+            });
+        });
+}
+
 fn spawn_controls_ref(parent: &mut ChildBuilder) {
     let head_color = Color::srgb(0.78, 0.82, 1.0);
     let text_color = Color::srgb(0.58, 0.62, 0.76);
@@ -800,42 +964,54 @@ pub fn update_tab_display(
     }
 }
 
+/// Mutable bundle of all toggle-controlled visibility resources (for toggle_button_system).
+#[derive(SystemParam)]
+pub struct AllVisiblesMut<'w> {
+    pub labels:       ResMut<'w, LabelsVisible>,
+    pub orientation:  ResMut<'w, OrientationVisible>,
+    pub orbits:       ResMut<'w, OrbitsVisible>,
+    pub body_lines:   ResMut<'w, BodyLinesVisible>,
+    pub rot_axes:     ResMut<'w, RotationAxesVisible>,
+    pub equator:      ResMut<'w, EquatorVisible>,
+    pub terminator:   ResMut<'w, TerminatorVisible>,
+    pub inertial:     ResMut<'w, InertialRefVisible>,
+    pub sun_rays:     ResMut<'w, SunRaysVisible>,
+    pub observer:     ResMut<'w, ObserverVisible>,
+    pub tropics:      ResMut<'w, TropicsLatLinesVisible>,
+    pub geo_grid:     ResMut<'w, GeoGridVisible>,
+    pub ecliptic:     ResMut<'w, EclipticPlaneVisible>,
+    pub earth_eq:     ResMut<'w, EarthEqPlaneVisible>,
+    pub lun_nodes:    ResMut<'w, LunarNodesVisible>,
+    pub horizon:      ResMut<'w, HorizonVisible>,
+    pub sun_path:     ResMut<'w, SunPathVisible>,
+    pub moon_path:    ResMut<'w, MoonPathVisible>,
+}
+
 pub fn toggle_button_system(
     mut buttons: Query<(&Interaction, &ToggleKind), Changed<Interaction>>,
-    mut labels_visible: ResMut<LabelsVisible>,
-    mut orientation_visible: ResMut<OrientationVisible>,
-    mut orbits_visible: ResMut<OrbitsVisible>,
-    mut body_lines_visible: ResMut<BodyLinesVisible>,
-    mut rot_axes_visible: ResMut<RotationAxesVisible>,
-    mut equator_visible: ResMut<EquatorVisible>,
-    mut terminator_visible: ResMut<TerminatorVisible>,
-    mut inertial_ref_visible: ResMut<InertialRefVisible>,
-    mut sun_rays_visible: ResMut<SunRaysVisible>,
-    mut observer_visible: ResMut<ObserverVisible>,
-    mut tropics_visible: ResMut<TropicsLatLinesVisible>,
-    mut geo_grid_visible: ResMut<GeoGridVisible>,
-    mut ecliptic_plane_visible: ResMut<EclipticPlaneVisible>,
-    mut earth_eq_plane_visible: ResMut<EarthEqPlaneVisible>,
-    mut lunar_nodes_visible: ResMut<LunarNodesVisible>,
+    mut vis: AllVisiblesMut,
 ) {
     for (interaction, kind) in buttons.iter_mut() {
         if *interaction == Interaction::Pressed {
             match kind {
-                ToggleKind::Labels          => labels_visible.0             = !labels_visible.0,
-                ToggleKind::Orientation     => orientation_visible.0        = !orientation_visible.0,
-                ToggleKind::Orbits          => orbits_visible.0             = !orbits_visible.0,
-                ToggleKind::BodyLines       => body_lines_visible.0         = !body_lines_visible.0,
-                ToggleKind::RotAxes         => rot_axes_visible.0           = !rot_axes_visible.0,
-                ToggleKind::Equator         => equator_visible.0            = !equator_visible.0,
-                ToggleKind::Terminator      => terminator_visible.0         = !terminator_visible.0,
-                ToggleKind::InertialRef     => inertial_ref_visible.0       = !inertial_ref_visible.0,
-                ToggleKind::SunRays         => sun_rays_visible.0           = !sun_rays_visible.0,
-                ToggleKind::Observer        => observer_visible.0           = !observer_visible.0,
-                ToggleKind::TropicsLatLines => tropics_visible.0            = !tropics_visible.0,
-                ToggleKind::GeoGrid         => geo_grid_visible.0           = !geo_grid_visible.0,
-                ToggleKind::EclipticPlane   => ecliptic_plane_visible.0     = !ecliptic_plane_visible.0,
-                ToggleKind::EarthEqPlane    => earth_eq_plane_visible.0     = !earth_eq_plane_visible.0,
-                ToggleKind::LunarNodes      => lunar_nodes_visible.0        = !lunar_nodes_visible.0,
+                ToggleKind::Labels          => vis.labels.0          = !vis.labels.0,
+                ToggleKind::Orientation     => vis.orientation.0     = !vis.orientation.0,
+                ToggleKind::Orbits          => vis.orbits.0          = !vis.orbits.0,
+                ToggleKind::BodyLines       => vis.body_lines.0      = !vis.body_lines.0,
+                ToggleKind::RotAxes         => vis.rot_axes.0        = !vis.rot_axes.0,
+                ToggleKind::Equator         => vis.equator.0         = !vis.equator.0,
+                ToggleKind::Terminator      => vis.terminator.0      = !vis.terminator.0,
+                ToggleKind::InertialRef     => vis.inertial.0        = !vis.inertial.0,
+                ToggleKind::SunRays         => vis.sun_rays.0        = !vis.sun_rays.0,
+                ToggleKind::Observer        => vis.observer.0        = !vis.observer.0,
+                ToggleKind::TropicsLatLines => vis.tropics.0         = !vis.tropics.0,
+                ToggleKind::GeoGrid         => vis.geo_grid.0        = !vis.geo_grid.0,
+                ToggleKind::EclipticPlane   => vis.ecliptic.0        = !vis.ecliptic.0,
+                ToggleKind::EarthEqPlane    => vis.earth_eq.0        = !vis.earth_eq.0,
+                ToggleKind::LunarNodes      => vis.lun_nodes.0       = !vis.lun_nodes.0,
+                ToggleKind::Horizon         => vis.horizon.0         = !vis.horizon.0,
+                ToggleKind::SunPath         => vis.sun_path.0        = !vis.sun_path.0,
+                ToggleKind::MoonPath        => vis.moon_path.0       = !vis.moon_path.0,
             }
         }
     }
@@ -866,9 +1042,18 @@ pub struct Phase4Visibles<'w> {
     pub lun_nodes: Res<'w, LunarNodesVisible>,
 }
 
+/// Bundle of the 3 new visibility resources added in Phase 7.
+#[derive(SystemParam)]
+pub struct Phase7Visibles<'w> {
+    pub horizon:   Res<'w, HorizonVisible>,
+    pub sun_path:  Res<'w, SunPathVisible>,
+    pub moon_path: Res<'w, MoonPathVisible>,
+}
+
 pub fn update_toggle_buttons(
     orig: OrigVisibles,
     p4: Phase4Visibles,
+    p7: Phase7Visibles,
     mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
     mut texts: Query<(&ToggleButtonText, &mut Text)>,
 ) {
@@ -887,6 +1072,9 @@ pub fn update_toggle_buttons(
         && !p4.ecliptic.is_changed()
         && !p4.earth_eq.is_changed()
         && !p4.lun_nodes.is_changed()
+        && !p7.horizon.is_changed()
+        && !p7.sun_path.is_changed()
+        && !p7.moon_path.is_changed()
     {
         return;
     }
@@ -905,6 +1093,9 @@ pub fn update_toggle_buttons(
     let ecliptic_on   = p4.ecliptic.0;
     let earth_eq_on   = p4.earth_eq.0;
     let lun_nodes_on  = p4.lun_nodes.0;
+    let horizon_on    = p7.horizon.0;
+    let sun_path_on   = p7.sun_path.0;
+    let moon_path_on  = p7.moon_path.0;
 
     for (kind, mut bg) in buttons.iter_mut() {
         let on = match kind {
@@ -923,6 +1114,9 @@ pub fn update_toggle_buttons(
             ToggleKind::EclipticPlane   => ecliptic_on,
             ToggleKind::EarthEqPlane    => earth_eq_on,
             ToggleKind::LunarNodes      => lun_nodes_on,
+            ToggleKind::Horizon         => horizon_on,
+            ToggleKind::SunPath         => sun_path_on,
+            ToggleKind::MoonPath        => moon_path_on,
         };
         *bg = BackgroundColor(if on { bg_toggle_on() } else { bg_toggle_off() });
     }
@@ -943,6 +1137,9 @@ pub fn update_toggle_buttons(
             ToggleKind::EclipticPlane   => ecliptic_on,
             ToggleKind::EarthEqPlane    => earth_eq_on,
             ToggleKind::LunarNodes      => lun_nodes_on,
+            ToggleKind::Horizon         => horizon_on,
+            ToggleKind::SunPath         => sun_path_on,
+            ToggleKind::MoonPath        => moon_path_on,
         };
         *text = Text::new(if on { "ON" } else { "OFF" });
     }
@@ -1131,17 +1328,116 @@ pub fn update_model_kind_ui(
 
 pub fn update_info_display(
     moon_phase: Res<CurrentMoonPhase>,
+    obs: Res<ObserverAltAz>,
+    lat_deg: Res<ObserverLatDeg>,
+    lon_deg: Res<ObserverLonDeg>,
     mut fields: Query<(&InfoValue, &mut Text)>,
 ) {
     let d = &moon_phase.0;
     for (kind, mut text) in fields.iter_mut() {
         *text = Text::new(match kind {
-            InfoValue::PhaseName    => d.phase.name().to_string(),
-            InfoValue::Illuminated  => format!("{:.1}%", d.illuminated_fraction * 100.0),
-            InfoValue::Elongation   => format!("{:.1} deg", d.elongation_deg),
-            InfoValue::EarthSunMkm  => format!("{:.1} Mkm", d.earth_sun_dist_m / 1.0e9),
-            InfoValue::EarthSunAu   => format!("{:.4} AU", d.earth_sun_dist_m / AU_M),
-            InfoValue::EarthMoonKm  => format!("{:.0} km", d.earth_moon_dist_m / 1000.0),
+            InfoValue::PhaseName           => d.phase.name().to_string(),
+            InfoValue::Illuminated         => format!("{:.1}%", d.illuminated_fraction * 100.0),
+            InfoValue::Elongation          => format!("{:.1} deg", d.elongation_deg),
+            InfoValue::EarthSunMkm         => format!("{:.1} Mkm", d.earth_sun_dist_m / 1.0e9),
+            InfoValue::EarthSunAu          => format!("{:.4} AU", d.earth_sun_dist_m / AU_M),
+            InfoValue::EarthMoonKm         => format!("{:.0} km", d.earth_moon_dist_m / 1000.0),
+            InfoValue::ObserverLatDisplay  => format!("{:.1} N", lat_deg.0),
+            InfoValue::ObserverLonDisplay  => format!("{:.1} E", lon_deg.0),
+            InfoValue::SunAlt              => format!("{:.1} deg", obs.sun_alt_deg),
+            InfoValue::SunAz               => format!("{:.1} deg", obs.sun_az_deg),
+            InfoValue::MoonAlt             => format!("{:.1} deg", obs.moon_alt_deg),
+            InfoValue::MoonAz              => format!("{:.1} deg", obs.moon_az_deg),
+        });
+    }
+}
+
+pub fn camera_mode_button_system(
+    mut buttons: Query<(&Interaction, &CameraModeButton), Changed<Interaction>>,
+    mut cam_mode: ResMut<CameraMode>,
+    mut surface_look: ResMut<SurfaceLook>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed && btn.0 != *cam_mode {
+            *cam_mode = btn.0;
+            // Reset look direction when entering surface mode
+            if btn.0 == CameraMode::SurfaceObserver {
+                *surface_look = SurfaceLook::default();
+            }
+        }
+    }
+}
+
+pub fn update_camera_mode_ui(
+    cam_mode: Res<CameraMode>,
+    mut buttons: Query<(&CameraModeButton, &mut BackgroundColor)>,
+) {
+    if !cam_mode.is_changed() { return; }
+    for (btn, mut bg) in buttons.iter_mut() {
+        *bg = BackgroundColor(if btn.0 == *cam_mode { bg_tab_active() } else { bg_tab_inactive() });
+    }
+}
+
+pub fn observer_slider_interaction(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    sliders: Query<(&Interaction, &ObserverSlider)>,
+    mut lat_deg: ResMut<ObserverLatDeg>,
+    mut lon_deg: ResMut<ObserverLonDeg>,
+    mut dragging: ResMut<DraggingObserverSlider>,
+    mut drag_active: ResMut<SliderDragActive>,
+) {
+    if !mouse.pressed(MouseButton::Left) {
+        dragging.0 = None;
+        drag_active.0 = false;
+        return;
+    }
+
+    let Ok(window) = windows.get_single() else { return };
+    let Some(cursor) = window.cursor_position() else { return };
+
+    if mouse.just_pressed(MouseButton::Left) {
+        dragging.0 = None;
+        for (interaction, slider) in sliders.iter() {
+            if matches!(interaction, Interaction::Pressed) {
+                dragging.0 = Some(*slider);
+                break;
+            }
+        }
+    }
+
+    let Some(active) = dragging.0 else { return };
+    drag_active.0 = true;
+
+    let frac = right_panel_slider_fraction(cursor, window.width());
+    match active {
+        ObserverSlider::Lat => {
+            lat_deg.0 = -90.0 + frac * 180.0;
+        }
+        ObserverSlider::Lon => {
+            lon_deg.0 = frac * 360.0;
+        }
+    }
+}
+
+pub fn update_observer_slider_ui(
+    lat_deg: Res<ObserverLatDeg>,
+    lon_deg: Res<ObserverLonDeg>,
+    mut fills: Query<(&ObserverSliderFill, &mut Node)>,
+    mut labels: Query<(&ObserverSliderLabel, &mut Text)>,
+) {
+    if !lat_deg.is_changed() && !lon_deg.is_changed() { return; }
+    for (fill, mut node) in fills.iter_mut() {
+        let frac = match fill.0 {
+            ObserverSlider::Lat => ((lat_deg.0 + 90.0) / 180.0).clamp(0.0, 1.0) as f32,
+            ObserverSlider::Lon => (lon_deg.0 / 360.0).clamp(0.0, 1.0) as f32,
+        };
+        node.width = Val::Percent(frac * 100.0);
+    }
+    for (label, mut text) in labels.iter_mut() {
+        *text = Text::new(match label.0 {
+            ObserverSlider::Lat => format!("{:.1} N", lat_deg.0),
+            ObserverSlider::Lon => format!("{:.1} E", lon_deg.0),
         });
     }
 }

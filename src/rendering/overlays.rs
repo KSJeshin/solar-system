@@ -1,14 +1,17 @@
 use std::f32::consts::{PI, TAU};
 use bevy::gizmos::config::GizmoConfigGroup;
 use bevy::prelude::*;
+use crate::astronomy::coordinates::{altitude_azimuth, observer_local_frame};
 use crate::astronomy::model::body_state::BodyId;
 use crate::astronomy::time::constants::{MOON_ASCENDING_NODE_J2000_RAD, MOON_INCLINATION_RAD};
-use crate::simulation::state::CurrentSimState;
+use crate::astronomy::time::SimTime;
+use crate::simulation::state::{ActiveModel, CurrentSimState};
 use super::bodies::BodyMarker;
 use super::scale::ScaleConfig;
 use super::orientation::{
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
-    GeoGridVisible, InertialRefVisible, LunarNodesVisible, OrbitsVisible, RotationAxesVisible,
+    GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MoonPathVisible,
+    OrbitsVisible, RotationAxesVisible, SunPathVisible,
     SunRaysVisible, ObserverVisible, ObserverLatDeg, ObserverLonDeg, TerminatorVisible,
     TropicsLatLinesVisible,
 };
@@ -493,6 +496,97 @@ pub fn draw_observer(
     gizmos.line(surface - right * arm, surface + right * arm, yellow);
     gizmos.line(surface - up    * arm, surface + up    * arm, yellow);
     draw_ring(&mut gizmos, surface, world_dir, earth_r * 0.035, 12, yellow);
+}
+
+/// Horizon circle at the observer's location on Earth, plus N/E/S/W direction spokes.
+pub fn draw_horizon(
+    mut gizmos: Gizmos,
+    visible: Res<HorizonVisible>,
+    frame: Res<crate::camera::controller::SurfaceWorldFrame>,
+) {
+    if !visible.0 || frame.earth_r < 1e-6 {
+        return;
+    }
+    let ring_r = frame.earth_r * 0.35;
+    draw_ring(&mut gizmos, frame.position, frame.zenith, ring_r, 72, Color::srgba(0.30, 0.85, 0.55, 0.45));
+
+    let spoke = frame.earth_r * 0.08;
+    let n_tip = frame.position + frame.north * ring_r;
+    let e_tip = frame.position + frame.east * ring_r;
+    let s_tip = frame.position - frame.north * ring_r;
+    let w_tip = frame.position - frame.east * ring_r;
+    gizmos.line(n_tip, n_tip + frame.north * spoke, Color::srgb(0.4, 0.5, 1.0));
+    gizmos.line(e_tip, e_tip + frame.east * spoke, Color::srgb(1.0, 0.9, 0.2));
+    gizmos.line(s_tip, s_tip - frame.north * spoke, Color::srgb(1.0, 0.4, 0.3));
+    gizmos.line(w_tip, w_tip - frame.east * spoke, Color::srgb(1.0, 0.6, 0.2));
+}
+
+/// Sun and Moon sky-path arcs sampled ±12 h around the current time.
+pub fn draw_body_paths(
+    mut gizmos: Gizmos,
+    sun_path_visible: Res<SunPathVisible>,
+    moon_path_visible: Res<MoonPathVisible>,
+    frame: Res<crate::camera::controller::SurfaceWorldFrame>,
+    sim_state: Res<CurrentSimState>,
+    active_model: Res<ActiveModel>,
+    lat_deg: Res<ObserverLatDeg>,
+    lon_deg: Res<ObserverLonDeg>,
+) {
+    if (!sun_path_visible.0 && !moon_path_visible.0) || frame.earth_r < 1e-6 {
+        return;
+    }
+    let arc_r = frame.earth_r * 2.2;
+    let t0 = sim_state.0.time.seconds;
+
+    for i in 0..=12_i32 {
+        let dt = (i - 6) as f64 * 7200.0; // 13 samples: -12h … +12h in 2h steps
+        let t = SimTime::from_seconds(t0 + dt);
+        let s = active_model.0.evaluate(t);
+
+        let (zen, nor, eas) = observer_local_frame(lat_deg.0, lon_deg.0, s.earth.orientation);
+
+        // Convert ecliptic frame vectors to Bevy world frame (x,y,z)_ecl → (x,z,-y)_bevy
+        let zenith_b = Vec3::new(zen.x as f32,  zen.z as f32, -zen.y as f32);
+        let north_b  = Vec3::new(nor.x as f32,  nor.z as f32, -nor.y as f32);
+        let east_b   = Vec3::new(eas.x as f32,  eas.z as f32, -eas.y as f32);
+
+        if sun_path_visible.0 {
+            let sun_dir_ecl = (s.sun.position_m - s.earth.position_m).normalize();
+            let (alt, az) = altitude_azimuth(sun_dir_ecl, zen, nor, eas);
+            if alt > -5.0 {
+                let yaw = az.to_radians() as f32;
+                let pitch = alt.to_radians() as f32;
+                let dir = north_b * pitch.cos() * yaw.cos()
+                    + east_b * pitch.cos() * yaw.sin()
+                    + zenith_b * pitch.sin();
+                let pt = frame.position + dir.normalize() * arc_r;
+                let dot_r = arc_r * 0.04;
+                let alpha = if alt > 0.0 { 0.7_f32 } else { 0.2_f32 };
+                draw_small_dot(&mut gizmos, pt, dir.normalize(), dot_r, Color::srgba(1.0, 0.7, 0.15, alpha));
+            }
+        }
+
+        if moon_path_visible.0 {
+            let moon_dir_ecl = (s.moon.position_m - s.earth.position_m).normalize();
+            let (alt, az) = altitude_azimuth(moon_dir_ecl, zen, nor, eas);
+            if alt > -5.0 {
+                let yaw = az.to_radians() as f32;
+                let pitch = alt.to_radians() as f32;
+                let dir = north_b * pitch.cos() * yaw.cos()
+                    + east_b * pitch.cos() * yaw.sin()
+                    + zenith_b * pitch.sin();
+                let pt = frame.position + dir.normalize() * arc_r;
+                let dot_r = arc_r * 0.04;
+                let alpha = if alt > 0.0 { 0.7_f32 } else { 0.2_f32 };
+                draw_small_dot(&mut gizmos, pt, dir.normalize(), dot_r, Color::srgba(0.55, 0.65, 0.95, alpha));
+            }
+        }
+    }
+}
+
+/// Draw a small dot (flat ring) at a sky position for body path markers.
+fn draw_small_dot(gizmos: &mut Gizmos, center: Vec3, normal: Vec3, radius: f32, color: Color) {
+    draw_ring(gizmos, center, normal, radius, 8, color);
 }
 
 fn draw_lat_circle(gizmos: &mut Gizmos, center: Vec3, north: Vec3, body_r: f32, lat_rad: f32, color: Color) {

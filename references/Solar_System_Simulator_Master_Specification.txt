@@ -1477,3 +1477,73 @@ If a low-level implementation choice is not explicitly prescribed:
 6. Proceed without expanding V1 scope.
 
 END OF MASTER SPECIFICATION
+
+======================================================================
+APPENDIX A. DEFERRED REFINEMENTS — SURFACE OBSERVER CAMERA
+======================================================================
+
+Recorded 2026-10-17. These items are deferred from Phase 7 and must be
+addressed before the Surface Observer camera is considered confirmed.
+
+A.1  HORIZON RING WITH CARDINAL MARKERS
+---------------------------------------
+Replace the current gizmo-ring horizon with a rendered horizon ring
+drawn in the observer's tangent plane at geodetic elevation zero.
+The ring must include N, E, S, W point markers and short tick marks at
+each cardinal and inter-cardinal direction (8 points total).
+Cardinal labels use the same color convention as the compass overlay
+(N = cyan, S = red/orange, E/W = neutral grey).
+The horizon ring is only visible in Surface Observer mode and is the
+primary spatial reference for the sky view.
+
+A.2  HEMISPHERIC SKY-DOME VIEW MODE
+-------------------------------------
+Add a hemispheric (full upper-hemisphere) sky view as a distinct
+sub-mode of Surface Observer. Render using a stereographic or
+equidistant fisheye projection rather than rectilinear perspective, to
+avoid the sphere-elongation distortion that makes perspective unusable
+past ~120 degrees.
+Implementation requires a custom render pass or texture-remap pipeline.
+The horizon ring from A.1 maps to the outer rim of the dome view.
+This is a separate sub-stage from the standard look-around view.
+
+A.3  SUN AND MOON DAILY ARC TRACES
+-------------------------------------
+Compute altitude/azimuth of the Sun and Moon at hourly intervals for
+the current simulation day (24 samples). Draw each arc as a dotted or
+dashed line in the observer's local sky frame, projected onto the sky
+dome. Arcs are always drawn in the sky frame, never as world-space
+gizmos, so they remain correct regardless of camera pitch or zoom.
+Sun arc: yellow. Moon arc: pale blue.
+Show only the portion of each arc that is above the horizon (altitude
+> 0 degrees). This replaces the stub draw_body_paths implementation.
+
+A.4  MINIMUM FOV CLAMP
+-----------------------
+Raise the scroll-zoom lower clamp from 10 degrees to 30 degrees.
+At FOV values below 30 degrees, sphere meshes at screen corners show
+visible perspective elongation. 30 degrees is the practical minimum
+for a visually correct surface view.
+
+A.5  AUTO-HIDE OVERLAYS IN SURFACE MODE
+-----------------------------------------
+Add a system sync_overlay_visibility_to_cam_mode that runs each frame.
+When CameraMode::SurfaceObserver is active, force-hide:
+  - Rotation axes overlay
+  - Tropic and polar latitude circles
+  - Geographic grid (optional, user-overridable)
+  - Ecliptic and Earth equatorial planes
+  - Orientation orb (top-right widget)
+When returning to Orbit mode, restore each overlay to its
+user-configured visibility state (cache the pre-switch values).
+The horizon ring (A.1) and body arc traces (A.3) are the only
+overlays active by default in Surface Observer mode.
+
+A.6  OBSERVER EYE HEIGHT
+--------------------------
+The observer camera position must be at a minimum of earth_r * 1.005
+above the Earth mesh surface (not 1.002) to prevent near-plane clipping
+with the terminator and surface mesh at grazing angles.
+A future extension may expose a configurable "eye altitude" parameter
+(e.g. 0 m = sea level to 8848 m = summit) scaled to render units,
+displayed in the Info panel.

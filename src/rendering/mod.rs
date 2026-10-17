@@ -11,14 +11,16 @@ use lighting::setup_lighting;
 use orientation::{
     configure_orientation_gizmos, draw_orientation_widget, spawn_orientation_labels,
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
-    GeoGridVisible, InertialRefVisible, LunarNodesVisible, ObserverLatDeg, ObserverLonDeg,
+    GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MoonPathVisible,
+    ObserverLatDeg, ObserverLonDeg,
     ObserverVisible, OrientationBgGizmos, OrientationGizmos, OrientationVisible, OrbitsVisible,
-    RightPanelPx, RotationAxesVisible, SunRaysVisible, TerminatorVisible, TropicsLatLinesVisible,
+    RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible, TerminatorVisible,
+    TropicsLatLinesVisible,
 };
 use overlays::{
-    draw_earth_eq_plane, draw_ecliptic_plane, draw_equators, draw_geo_grid, draw_inertial_ref,
-    draw_lunar_nodes, draw_observer, draw_orbit_trails, draw_rotation_axes, draw_sun_rays,
-    draw_terminator, draw_tropic_circles,
+    draw_body_paths, draw_earth_eq_plane, draw_ecliptic_plane, draw_equators, draw_geo_grid,
+    draw_horizon, draw_inertial_ref, draw_lunar_nodes, draw_observer, draw_orbit_trails,
+    draw_rotation_axes, draw_sun_rays, draw_terminator, draw_tropic_circles,
 };
 use scale::{BodySizeMultipliers, ScaleConfig};
 
@@ -49,6 +51,9 @@ impl Plugin for RenderingPlugin {
             .init_resource::<EclipticPlaneVisible>()
             .init_resource::<EarthEqPlaneVisible>()
             .init_resource::<LunarNodesVisible>()
+            .init_resource::<HorizonVisible>()
+            .init_resource::<SunPathVisible>()
+            .init_resource::<MoonPathVisible>()
             .add_systems(
                 Startup,
                 (
@@ -76,6 +81,8 @@ impl Plugin for RenderingPlugin {
                     draw_ecliptic_plane,
                     draw_earth_eq_plane,
                     draw_lunar_nodes,
+                    draw_horizon,
+                    draw_body_paths,
                 ),
             );
     }
