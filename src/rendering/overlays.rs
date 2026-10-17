@@ -93,7 +93,9 @@ pub fn draw_rotation_axes(
 
     for (marker, transform) in bodies.iter() {
         let r     = transform.scale.x;
-        let north = transform.rotation * Vec3::Y; // fixed spin-north in Bevy world space
+        // UV sphere poles are at ±Z mesh local; corrective Rx(−90°) in sync_body_transforms
+        // makes rotation * Vec3::Z = world spin-north.
+        let north = transform.rotation * Vec3::Z;
         let len   = r * 3.5;
         let pos   = transform.translation;
 
@@ -117,7 +119,7 @@ pub fn draw_rotation_axes(
         let ref_dir = (ref_pos - pos).normalize();
         let sun_eq  = {
             let raw = ref_dir - north * ref_dir.dot(north);
-            if raw.length() > 0.01 { raw.normalize() } else { transform.rotation * Vec3::Z }
+            if raw.length() > 0.01 { raw.normalize() } else { transform.rotation * Vec3::X }
         };
         // Moon is tidally locked: body +X in Bevy space always faces Earth (guaranteed by
         // tidal_lock_orientation). Use that direction directly — no time formula needed.
@@ -162,7 +164,7 @@ pub fn draw_equators(
     if !visible.0 { return; }
     for (marker, transform) in bodies.iter() {
         let r     = transform.scale.x;
-        let north = transform.rotation * Vec3::Y;
+        let north = transform.rotation * Vec3::Z;
         let eq_r  = r * 1.003; // slightly outside surface to avoid z-fighting
         let color = match marker.0 {
             BodyId::Sun   => Color::srgba(1.00, 0.85, 0.30, 0.28),
@@ -248,9 +250,9 @@ pub fn draw_tropic_circles(
     if !visible.0 { return; }
     let Some((_, earth)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
     let pos   = earth.translation;
-    let north = earth.rotation * Vec3::Y;
+    let north = earth.rotation * Vec3::Z;
     let r     = earth.scale.x * 1.004;
-    let obliquity = north.angle_between(Vec3::Y);
+    let obliquity = north.angle_between(Vec3::Y); // angle between geographic north and ecliptic north (Bevy +Y)
     let polar_lat = std::f32::consts::FRAC_PI_2 - obliquity;
     draw_lat_circle(&mut gizmos, pos, north, r,  obliquity, Color::srgba(1.00, 0.82, 0.25, 0.55));
     draw_lat_circle(&mut gizmos, pos, north, r, -obliquity, Color::srgba(1.00, 0.82, 0.25, 0.55));
@@ -267,7 +269,7 @@ pub fn draw_geo_grid(
     if !visible.0 { return; }
     let Some((_, earth)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
     let pos   = earth.translation;
-    let north = earth.rotation * Vec3::Y;
+    let north = earth.rotation * Vec3::Z;
     let r     = earth.scale.x * 1.004;
     let color = Color::srgba(0.70, 0.72, 0.88, 0.20);
     for lat_deg in [-60_i32, -30, 30, 60] {
@@ -275,12 +277,13 @@ pub fn draw_geo_grid(
     }
     for i in 0..12_u32 {
         let lon = (i as f32 / 12.0) * TAU;
-        let lon_dir = earth.rotation * Vec3::new(lon.cos(), 0.0, lon.sin());
+        // Equatorial plane is XY in native mesh frame (north = Z); lon_dir must be ⊥ to north.
+        let lon_dir = earth.rotation * Vec3::new(lon.cos(), lon.sin(), 0.0);
         draw_half_meridian(&mut gizmos, pos, north, lon_dir, r, 36, color);
     }
 }
 
-/// Large ring marking the ecliptic plane (Earth's orbital plane around the Sun).
+/// Filled disc marking the ecliptic plane (Earth's orbital plane around the Sun).
 pub fn draw_ecliptic_plane(
     mut gizmos: Gizmos,
     visible: Res<EclipticPlaneVisible>,
@@ -289,13 +292,24 @@ pub fn draw_ecliptic_plane(
 ) {
     if !visible.0 { return; }
     let state = &sim_state.0;
-    let sun_pos   = scale.ecliptic_to_bevy(state.sun.position_m);
-    let orbit_r   = ((state.earth.position_m - state.sun.position_m).length() * scale.display_per_m) as f32;
-    // Ecliptic plane normal = Bevy +Y (ecliptic Z → Bevy Y)
-    draw_ring(&mut gizmos, sun_pos, Vec3::Y, orbit_r, 72, Color::srgba(0.55, 0.62, 0.92, 0.32));
+    let sun_pos = scale.ecliptic_to_bevy(state.sun.position_m);
+    let orbit_r = ((state.earth.position_m - state.sun.position_m).length() * scale.display_per_m) as f32;
+    // Ecliptic plane normal = Bevy +Y; in-plane basis: u=−Z, v=−X (from normal.cross(aux) chain)
+    let u_dir = Vec3::new(0.0, 0.0, -1.0); // -Z
+    let v_dir = Vec3::new(-1.0, 0.0, 0.0); // -X
+    let fill_c = Color::srgba(0.55, 0.62, 0.92, 0.04);
+    let ring_c  = Color::srgba(0.55, 0.62, 0.92, 0.32);
+    const STEPS: u32 = 80;
+    for i in 0..=STEPS {
+        let t = (i as f32 / STEPS as f32) * 2.0 - 1.0;
+        let half = (1.0 - t * t).sqrt() * orbit_r;
+        let mid = sun_pos + v_dir * (t * orbit_r);
+        gizmos.line(mid - u_dir * half, mid + u_dir * half, fill_c);
+    }
+    draw_ring(&mut gizmos, sun_pos, Vec3::Y, orbit_r, 72, ring_c);
 }
 
-/// Ring in Earth's equatorial plane, extending outward to show the tilt relative to the ecliptic.
+/// Filled disc in Earth's equatorial plane, showing axial tilt relative to the ecliptic.
 pub fn draw_earth_eq_plane(
     mut gizmos: Gizmos,
     visible: Res<EarthEqPlaneVisible>,
@@ -307,14 +321,29 @@ pub fn draw_earth_eq_plane(
     let state     = &sim_state.0;
     let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
     let Some((_, earth_transform)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
-    let north   = earth_transform.rotation * Vec3::Y;
+    let north   = earth_transform.rotation * Vec3::Z;
     let earth_r = earth_transform.scale.x;
-    draw_ring(&mut gizmos, earth_pos, north, earth_r * 4.5, 64, Color::srgba(0.28, 0.82, 0.52, 0.25));
+    let plane_r = earth_r * 4.5;
+    // In-plane orthonormal basis derived from north (same recipe as draw_ring)
+    let aux   = if north.dot(Vec3::X).abs() < 0.9 { Vec3::X } else { Vec3::Z };
+    let u_dir = north.cross(aux).normalize();
+    let v_dir = north.cross(u_dir).normalize();
+    let fill_c = Color::srgba(0.28, 0.82, 0.52, 0.04);
+    let ring_c  = Color::srgba(0.28, 0.82, 0.52, 0.25);
+    const STEPS: u32 = 40;
+    for i in 0..=STEPS {
+        let t = (i as f32 / STEPS as f32) * 2.0 - 1.0;
+        let half = (1.0 - t * t).sqrt() * plane_r;
+        let mid = earth_pos + v_dir * (t * plane_r);
+        gizmos.line(mid - u_dir * half, mid + u_dir * half, fill_c);
+    }
+    draw_ring(&mut gizmos, earth_pos, north, plane_r, 64, ring_c);
     draw_ring(&mut gizmos, earth_pos, north, earth_r * 1.004, 64, Color::srgba(0.28, 0.82, 0.52, 0.38));
 }
 
-/// Line of nodes: where the Moon's tilted orbit crosses the ecliptic plane.
-/// Orange = ascending node (Moon crosses north), purple = descending node.
+/// Cross markers at the lunar nodes plus a filled disc of the lunar equatorial/orbital plane.
+/// Orange (+) = ascending node, purple (+) = descending, amber disc = lunar orbital plane.
+/// The Moon is tidally locked so its equatorial plane coincides with its orbital plane.
 pub fn draw_lunar_nodes(
     mut gizmos: Gizmos,
     visible: Res<LunarNodesVisible>,
@@ -326,16 +355,36 @@ pub fn draw_lunar_nodes(
     let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
     let moon_dist = ((state.moon.position_m - state.earth.position_m).length()
         * scale.display_per_m * scale.moon_distance_factor) as f32;
-    // Ascending node direction: ecliptic (cos Ω, sin Ω, 0) → Bevy (cos Ω, 0, -sin Ω)
-    let omega    = MOON_ASCENDING_NODE_J2000_RAD as f32;
-    let node_dir = Vec3::new(omega.cos(), 0.0, -omega.sin());
-    let len      = moon_dist * 1.25;
-    let asc_c    = Color::srgba(0.90, 0.58, 0.22, 0.72);
-    let desc_c   = Color::srgba(0.62, 0.45, 0.92, 0.72);
-    gizmos.line(earth_pos, earth_pos + node_dir * len, asc_c);
-    gizmos.line(earth_pos, earth_pos - node_dir * len, desc_c);
-    draw_ring(&mut gizmos, earth_pos + node_dir * len, node_dir, moon_dist * 0.05, 8, asc_c);
-    draw_ring(&mut gizmos, earth_pos - node_dir * len, node_dir, moon_dist * 0.05, 8, desc_c);
+    let omega       = MOON_ASCENDING_NODE_J2000_RAD as f32;
+    let node_dir    = Vec3::new(omega.cos(), 0.0, -omega.sin());
+    let moon_normal = moon_orbit_normal_bevy();
+
+    // ── Lunar equatorial / orbital plane (amber filled disc) ─────────────────
+    let aux   = if moon_normal.dot(Vec3::X).abs() < 0.9 { Vec3::X } else { Vec3::Z };
+    let u_dir = moon_normal.cross(aux).normalize();
+    let v_dir = moon_normal.cross(u_dir).normalize();
+    let fill_c = Color::srgba(0.92, 0.72, 0.22, 0.05);
+    let ring_c = Color::srgba(0.92, 0.72, 0.22, 0.28);
+    const STEPS: u32 = 40;
+    for i in 0..=STEPS {
+        let t = (i as f32 / STEPS as f32) * 2.0 - 1.0;
+        let half = (1.0 - t * t).sqrt() * moon_dist;
+        let mid  = earth_pos + v_dir * (t * moon_dist);
+        gizmos.line(mid - u_dir * half, mid + u_dir * half, fill_c);
+    }
+    draw_ring(&mut gizmos, earth_pos, moon_normal, moon_dist, 64, ring_c);
+
+    // ── Node crosses ─────────────────────────────────────────────────────────
+    let tang       = moon_normal.cross(node_dir).normalize();
+    let cross_size = moon_dist * 0.09;
+    let asc_c  = Color::srgba(0.90, 0.58, 0.22, 0.85);
+    let desc_c = Color::srgba(0.62, 0.45, 0.92, 0.85);
+    let asc_pos  = earth_pos + node_dir * moon_dist;
+    gizmos.line(asc_pos - tang * cross_size,        asc_pos + tang * cross_size,        asc_c);
+    gizmos.line(asc_pos - moon_normal * cross_size, asc_pos + moon_normal * cross_size, asc_c);
+    let desc_pos = earth_pos - node_dir * moon_dist;
+    gizmos.line(desc_pos - tang * cross_size,        desc_pos + tang * cross_size,        desc_c);
+    gizmos.line(desc_pos - moon_normal * cross_size, desc_pos + moon_normal * cross_size, desc_c);
 }
 
 /// Day/night terminator ring on Earth and Moon.
@@ -430,14 +479,14 @@ pub fn draw_observer(
     let lat = (observer_lat.0 as f32).to_radians();
     let lon = (observer_lon.0 as f32).to_radians();
 
-    // Body-fixed unit vector: +Y = north pole, +X = prime meridian at equator
-    let body_dir = Vec3::new(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin());
+    // Body-fixed unit vector: +Z = north pole (UV sphere native), +X = prime meridian at equator
+    let body_dir = Vec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
     let world_dir = earth_transform.rotation * body_dir;
     let surface = earth_pos + world_dir * (earth_r * 1.006);
 
     // Small ring (dot) plus cross arms on the surface
     let arm = earth_r * 0.08;
-    let north = earth_transform.rotation * Vec3::Y;
+    let north = earth_transform.rotation * Vec3::Z;
     let right = world_dir.cross(north).normalize_or_zero();
     let up    = world_dir.cross(right).normalize_or_zero();
     let yellow = Color::srgb(1.00, 0.88, 0.15);

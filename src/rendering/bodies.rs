@@ -42,7 +42,8 @@ pub fn spawn_bodies(
     scale: Res<ScaleConfig>,
     mode: Res<SurfaceMode>,
 ) {
-    let sphere = meshes.add(Sphere::new(1.0).mesh().uv(32, 16));
+    // Higher stack count gives smoother icecap boundaries and continent edges
+    let sphere = meshes.add(Sphere::new(1.0).mesh().uv(64, 32));
 
     let sun_mat = materials.add(StandardMaterial {
         emissive: LinearRgba::new(1.4, 1.2, 0.5, 1.0),
@@ -123,9 +124,13 @@ pub fn sync_body_transforms(
             BodyId::Moon => (moon_bevy, state.moon.orientation, scale.moon_radius * multipliers.moon),
         };
         transform.translation = pos;
-        // Ecliptic DQuat → Bevy Quat: axis permutation (ax, ay, az) → (ax, az, −ay)
-        transform.rotation =
-            Quat::from_xyzw(q.x as f32, q.z as f32, -q.y as f32, q.w as f32);
+        // Ecliptic DQuat → Bevy Quat: axis permutation (ax, ay, az) → (ax, az, −ay).
+        // Bevy's UV sphere poles are at ±Z in mesh local space, but the simulation
+        // quaternion maps local +Y → world north (after axis permutation).
+        // Rx(−90°) pre-rotates the mesh so its native +Z pole aligns with +Y,
+        // making texture poles land exactly on the geographic poles.
+        let sim_rot = Quat::from_xyzw(q.x as f32, q.z as f32, -q.y as f32, q.w as f32);
+        transform.rotation = sim_rot * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
         transform.scale = Vec3::splat(display_radius);
     }
 }
@@ -191,6 +196,7 @@ fn generate_earth_texture() -> Image {
     for y in 0..H {
         for x in 0..W {
             let lon = (x as f32 / W as f32) * 360.0;
+            // UV sphere: v=0 at north pole (mesh +Z), y=0 = top of texture = north
             let lat = 90.0 - (y as f32 / H as f32) * 180.0;
             let [r, g, b, a] = earth_pixel(lat, lon);
             let i = ((y * W + x) * 4) as usize;
@@ -217,6 +223,14 @@ fn earth_pixel(lat: f32, lon: f32) -> [u8; 4] {
 }
 
 fn is_earth_land(lat: f32, lon: f32) -> bool {
+    // Ocean exclusions: clearly water bodies inside continental bounding boxes
+    // Hudson Bay
+    if lon > -95.0 && lon < -79.0 && lat > 51.0 && lat < 64.0 { return false; }
+    // Caspian Sea
+    if lon > 49.5 && lon < 54.5 && lat > 36.5 && lat < 47.5 { return false; }
+    // Persian Gulf
+    if lon > 48.5 && lon < 57.0 && lat > 24.0 && lat < 30.5 { return false; }
+
     // North America
     if lon > -168.0 && lon < -52.0 && lat > 7.0 && lat < 74.0 { return true; }
     // South America
