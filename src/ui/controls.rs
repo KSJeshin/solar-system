@@ -1,10 +1,10 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::rendering::bodies::LabelsVisible;
-use crate::rendering::orientation::{EquatorVisible, OrientationVisible, OrbitsVisible, RightPanelPx, RotationAxesVisible};
+use crate::rendering::orientation::{BodyLinesVisible, EquatorVisible, OrientationVisible, OrbitsVisible, RightPanelPx, RotationAxesVisible};
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN};
-use crate::simulation::SliderDragActive;
-use super::time::slider_fraction;
+use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SliderDragActive};
+use super::time::TooltipText;
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -48,6 +48,7 @@ pub enum ToggleKind {
     Labels,
     Orientation,
     Orbits,
+    BodyLines,
     RotAxes,
     Equator,
 }
@@ -68,8 +69,26 @@ pub enum BodySizeSlider {
 #[derive(Resource, Default)]
 pub struct DraggingBodySlider(pub Option<BodySizeSlider>);
 
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct MoonModeButton(pub MoonRotationMode);
+
+#[derive(Component)]
+pub struct MoonPeriodSlider;
+
+#[derive(Component)]
+pub struct MoonPeriodFill;
+
+#[derive(Component)]
+pub struct MoonPeriodLabel;
+
+#[derive(Resource, Default)]
+pub struct DraggingMoonPeriod(pub bool);
+
 #[derive(Component)]
 pub struct BodySizeFill(pub BodySizeSlider);
+
+#[derive(Component)]
+pub struct BodySizeLabel(pub BodySizeSlider);
 
 // ── Colors ─────────────────────────────────────────────────────────────────────
 
@@ -166,11 +185,12 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 TabContent(ControlTab::View),
                             ))
                             .with_children(|c| {
-                                spawn_toggle_row(c, "Labels",   ToggleKind::Labels,      true);
-                                spawn_toggle_row(c, "Orient.",  ToggleKind::Orientation, true);
-                                spawn_toggle_row(c, "Orbits",   ToggleKind::Orbits,      false);
-                                spawn_toggle_row(c, "Rot.Axes", ToggleKind::RotAxes,     true);
-                                spawn_toggle_row(c, "Equator",  ToggleKind::Equator,     false);
+                                spawn_toggle_row(c, "Labels",     ToggleKind::Labels,      true,  "Show / hide body name labels");
+                                spawn_toggle_row(c, "Orient.",    ToggleKind::Orientation, true,  "Show / hide orientation widget");
+                                spawn_toggle_row(c, "Orbits",     ToggleKind::Orbits,      false, "Show / hide orbital path rings");
+                                spawn_toggle_row(c, "Body Lines", ToggleKind::BodyLines,   true,  "Show / hide connector lines");
+                                spawn_toggle_row(c, "Rot.Axes",   ToggleKind::RotAxes,     true,  "Show / hide rotation axes");
+                                spawn_toggle_row(c, "Equator",    ToggleKind::Equator,     false, "Show / hide equatorial circles");
                             });
 
                             // Bodies tab (hidden initially)
@@ -193,6 +213,14 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_body_size_row(c, "Sun  ", BodySizeSlider::Sun,   1.0);
                                 spawn_body_size_row(c, "Earth", BodySizeSlider::Earth, 1.0);
                                 spawn_body_size_row(c, "Moon ", BodySizeSlider::Moon,  1.0);
+
+                                c.spawn((
+                                    Text::new("Moon Rotation"),
+                                    TextFont { font_size: 10.0, ..default() },
+                                    TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+                                ));
+                                spawn_moon_mode_row(c);
+                                spawn_moon_period_row(c);
                             });
 
                             // Controls tab (hidden initially)
@@ -237,7 +265,7 @@ fn spawn_tab_button(parent: &mut ChildBuilder, tab: ControlTab, label: &str, act
         });
 }
 
-fn spawn_toggle_row(parent: &mut ChildBuilder, label: &str, kind: ToggleKind, initial: bool) {
+fn spawn_toggle_row(parent: &mut ChildBuilder, label: &str, kind: ToggleKind, initial: bool, tooltip: &'static str) {
     parent
         .spawn(Node {
             flex_direction: FlexDirection::Row,
@@ -263,6 +291,7 @@ fn spawn_toggle_row(parent: &mut ChildBuilder, label: &str, kind: ToggleKind, in
                 },
                 BackgroundColor(if initial { bg_toggle_on() } else { bg_toggle_off() }),
                 kind,
+                TooltipText(tooltip),
             ))
             .with_children(|b| {
                 b.spawn((
@@ -288,11 +317,27 @@ fn spawn_body_size_row(
             ..default()
         })
         .with_children(|col| {
-            col.spawn((
-                Text::new(label),
-                TextFont { font_size: 11.0, ..default() },
-                TextColor(color_label()),
-            ));
+            // Label row: name on left, current multiplier on right.
+            // TODO: add ± buttons or numeric entry for precise control.
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Text::new(label),
+                    TextFont { font_size: 11.0, ..default() },
+                    TextColor(color_label()),
+                ));
+                row.spawn((
+                    Text::new(format!("{:.1}x", initial_mult)),
+                    TextFont { font_size: 10.0, ..default() },
+                    TextColor(Color::srgb(0.72, 0.76, 0.90)),
+                    BodySizeLabel(slider),
+                ));
+            });
 
             let initial_frac = ((initial_mult - BODY_SIZE_MIN) / (BODY_SIZE_MAX - BODY_SIZE_MIN))
                 .clamp(0.0, 1.0);
@@ -316,6 +361,100 @@ fn spawn_body_size_row(
                     },
                     BackgroundColor(bg_slider_fill()),
                     BodySizeFill(slider),
+                ));
+            });
+        });
+}
+
+fn spawn_moon_mode_row(parent: &mut ChildBuilder) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for (label, mode, active, tip) in [
+                ("Sync",   MoonRotationMode::Synchronous, true,  "Tidally locked — same face towards Earth"),
+                ("None",   MoonRotationMode::NoRotation,  false, "No rotation — fixed in inertial space"),
+                ("Custom", MoonRotationMode::Custom,      false, "Custom rotation period — drag slider below"),
+            ] {
+                row.spawn((
+                    Button,
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() }),
+                    MoonModeButton(mode),
+                    TooltipText(tip),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(label),
+                        TextFont { font_size: 10.0, ..default() },
+                        TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                    ));
+                });
+            }
+        });
+}
+
+fn spawn_moon_period_row(parent: &mut ChildBuilder) {
+    const DEFAULT_PERIOD_DAYS: f64 = 27.32;
+    const MIN_DAYS: f64 = 1.0;
+    const MAX_DAYS: f64 = 100.0;
+    let initial_frac = ((DEFAULT_PERIOD_DAYS - MIN_DAYS) / (MAX_DAYS - MIN_DAYS)) as f32;
+
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Text::new("Period"),
+                    TextFont { font_size: 11.0, ..default() },
+                    TextColor(color_label()),
+                ));
+                row.spawn((
+                    Text::new(format!("{:.1} d", DEFAULT_PERIOD_DAYS)),
+                    TextFont { font_size: 10.0, ..default() },
+                    TextColor(Color::srgb(0.72, 0.76, 0.90)),
+                    MoonPeriodLabel,
+                ));
+            });
+
+            col.spawn((
+                Button,
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(10.0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(bg_slider()),
+                MoonPeriodSlider,
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    Node {
+                        width: Val::Percent(initial_frac * 100.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(bg_slider_fill()),
+                    MoonPeriodFill,
                 ));
             });
         });
@@ -367,6 +506,20 @@ fn spawn_controls_ref(parent: &mut ChildBuilder) {
                 });
         }
     }
+}
+
+/// Fraction (0–1) for sliders inside the right control panel.
+/// Uses layout constants to avoid GlobalTransform physical-pixel / logical-pixel
+/// mismatch on Retina/HiDPI displays (same approach as time_slider_fraction).
+/// Constants must match spawn_control_panel:
+///   panel content width 240, tab column 48, content padding 8 on each side.
+fn right_panel_slider_fraction(cursor: Vec2, window_width: f32) -> f64 {
+    const PANEL_W: f32 = 240.0;
+    const TAB_W:   f32 = 48.0;
+    const PAD:     f32 = 8.0;
+    let track_left = window_width - PANEL_W + TAB_W + PAD;
+    let track_w    = (PANEL_W - TAB_W - 2.0 * PAD).max(1.0);
+    ((cursor.x - track_left) / track_w).clamp(0.0, 1.0) as f64
 }
 
 // ── Systems ───────────────────────────────────────────────────────────────────
@@ -451,17 +604,19 @@ pub fn toggle_button_system(
     mut labels_visible: ResMut<LabelsVisible>,
     mut orientation_visible: ResMut<OrientationVisible>,
     mut orbits_visible: ResMut<OrbitsVisible>,
+    mut body_lines_visible: ResMut<BodyLinesVisible>,
     mut rot_axes_visible: ResMut<RotationAxesVisible>,
     mut equator_visible: ResMut<EquatorVisible>,
 ) {
     for (interaction, kind) in buttons.iter_mut() {
         if *interaction == Interaction::Pressed {
             match kind {
-                ToggleKind::Labels      => labels_visible.0      = !labels_visible.0,
-                ToggleKind::Orientation => orientation_visible.0 = !orientation_visible.0,
-                ToggleKind::Orbits      => orbits_visible.0      = !orbits_visible.0,
-                ToggleKind::RotAxes     => rot_axes_visible.0    = !rot_axes_visible.0,
-                ToggleKind::Equator     => equator_visible.0     = !equator_visible.0,
+                ToggleKind::Labels      => labels_visible.0       = !labels_visible.0,
+                ToggleKind::Orientation => orientation_visible.0  = !orientation_visible.0,
+                ToggleKind::Orbits      => orbits_visible.0       = !orbits_visible.0,
+                ToggleKind::BodyLines   => body_lines_visible.0   = !body_lines_visible.0,
+                ToggleKind::RotAxes     => rot_axes_visible.0     = !rot_axes_visible.0,
+                ToggleKind::Equator     => equator_visible.0      = !equator_visible.0,
             }
         }
     }
@@ -471,6 +626,7 @@ pub fn update_toggle_buttons(
     labels_visible: Res<LabelsVisible>,
     orientation_visible: Res<OrientationVisible>,
     orbits_visible: Res<OrbitsVisible>,
+    body_lines_visible: Res<BodyLinesVisible>,
     rot_axes_visible: Res<RotationAxesVisible>,
     equator_visible: Res<EquatorVisible>,
     mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
@@ -479,22 +635,25 @@ pub fn update_toggle_buttons(
     if !labels_visible.is_changed()
         && !orientation_visible.is_changed()
         && !orbits_visible.is_changed()
+        && !body_lines_visible.is_changed()
         && !rot_axes_visible.is_changed()
         && !equator_visible.is_changed()
     {
         return;
     }
-    let labels_on   = labels_visible.0;
-    let orient_on   = orientation_visible.0;
-    let orbits_on   = orbits_visible.0;
-    let rotax_on    = rot_axes_visible.0;
-    let equator_on  = equator_visible.0;
+    let labels_on      = labels_visible.0;
+    let orient_on      = orientation_visible.0;
+    let orbits_on      = orbits_visible.0;
+    let body_lines_on  = body_lines_visible.0;
+    let rotax_on       = rot_axes_visible.0;
+    let equator_on     = equator_visible.0;
 
     for (kind, mut bg) in buttons.iter_mut() {
         let on = match kind {
             ToggleKind::Labels      => labels_on,
             ToggleKind::Orientation => orient_on,
             ToggleKind::Orbits      => orbits_on,
+            ToggleKind::BodyLines   => body_lines_on,
             ToggleKind::RotAxes     => rotax_on,
             ToggleKind::Equator     => equator_on,
         };
@@ -505,6 +664,7 @@ pub fn update_toggle_buttons(
             ToggleKind::Labels      => labels_on,
             ToggleKind::Orientation => orient_on,
             ToggleKind::Orbits      => orbits_on,
+            ToggleKind::BodyLines   => body_lines_on,
             ToggleKind::RotAxes     => rotax_on,
             ToggleKind::Equator     => equator_on,
         };
@@ -515,12 +675,11 @@ pub fn update_toggle_buttons(
 pub fn body_size_slider_interaction(
     windows: Query<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    sliders: Query<(&Interaction, &BodySizeSlider, &ComputedNode, &GlobalTransform)>,
+    sliders: Query<(&Interaction, &BodySizeSlider)>,
     mut multipliers: ResMut<BodySizeMultipliers>,
     mut dragging: ResMut<DraggingBodySlider>,
     mut drag_active: ResMut<SliderDragActive>,
 ) {
-    // Release: clear drag state and unfreeze time.
     if !mouse.pressed(MouseButton::Left) {
         dragging.0 = None;
         drag_active.0 = false;
@@ -530,10 +689,9 @@ pub fn body_size_slider_interaction(
     let Ok(window) = windows.get_single() else { return };
     let Some(cursor) = window.cursor_position() else { return };
 
-    // On initial press determine which slider (if any) was hit.
     if mouse.just_pressed(MouseButton::Left) {
         dragging.0 = None;
-        for (interaction, slider, _, _) in sliders.iter() {
+        for (interaction, slider) in sliders.iter() {
             if matches!(interaction, Interaction::Pressed) {
                 dragging.0 = Some(*slider);
                 break;
@@ -544,24 +702,19 @@ pub fn body_size_slider_interaction(
     let Some(active) = dragging.0 else { return };
     drag_active.0 = true;
 
-    // Apply cursor position to the active slider regardless of where the cursor is now.
-    for (_, slider, computed, gt) in sliders.iter() {
-        if *slider == active {
-            let fraction = slider_fraction(cursor, computed, gt);
-            let mult = (BODY_SIZE_MIN as f64 + fraction * (BODY_SIZE_MAX - BODY_SIZE_MIN) as f64) as f32;
-            match active {
-                BodySizeSlider::Sun   => multipliers.sun   = mult,
-                BodySizeSlider::Earth => multipliers.earth = mult,
-                BodySizeSlider::Moon  => multipliers.moon  = mult,
-            }
-            break;
-        }
+    let fraction = right_panel_slider_fraction(cursor, window.width());
+    let mult = (BODY_SIZE_MIN as f64 + fraction * (BODY_SIZE_MAX - BODY_SIZE_MIN) as f64) as f32;
+    match active {
+        BodySizeSlider::Sun   => multipliers.sun   = mult,
+        BodySizeSlider::Earth => multipliers.earth = mult,
+        BodySizeSlider::Moon  => multipliers.moon  = mult,
     }
 }
 
 pub fn update_body_size_ui(
     multipliers: Res<BodySizeMultipliers>,
     mut fills: Query<(&BodySizeFill, &mut Node)>,
+    mut labels: Query<(&BodySizeLabel, &mut Text)>,
 ) {
     if !multipliers.is_changed() {
         return;
@@ -574,5 +727,86 @@ pub fn update_body_size_ui(
         };
         let frac = ((mult - BODY_SIZE_MIN) / (BODY_SIZE_MAX - BODY_SIZE_MIN)).clamp(0.0, 1.0);
         node.width = Val::Percent(frac * 100.0);
+    }
+    for (label, mut text) in labels.iter_mut() {
+        let mult = match label.0 {
+            BodySizeSlider::Sun   => multipliers.sun,
+            BodySizeSlider::Earth => multipliers.earth,
+            BodySizeSlider::Moon  => multipliers.moon,
+        };
+        *text = Text::new(format!("{:.1}x", mult));
+    }
+}
+
+const MOON_PERIOD_MIN_DAYS: f64 = 1.0;
+const MOON_PERIOD_MAX_DAYS: f64 = 100.0;
+
+pub fn moon_mode_button_system(
+    mut buttons: Query<(&Interaction, &MoonModeButton), Changed<Interaction>>,
+    mut mode: ResMut<MoonRotationMode>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            *mode = btn.0;
+        }
+    }
+}
+
+pub fn moon_period_slider_interaction(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    sliders: Query<&Interaction, With<MoonPeriodSlider>>,
+    mut custom_period: ResMut<MoonCustomPeriodDays>,
+    mut mode: ResMut<MoonRotationMode>,
+    mut dragging: ResMut<DraggingMoonPeriod>,
+    mut drag_active: ResMut<SliderDragActive>,
+) {
+    if !mouse.pressed(MouseButton::Left) {
+        dragging.0 = false;
+        drag_active.0 = false;
+        return;
+    }
+
+    let Ok(window) = windows.get_single() else { return };
+    let Some(cursor) = window.cursor_position() else { return };
+
+    if mouse.just_pressed(MouseButton::Left) {
+        dragging.0 = false;
+        for interaction in sliders.iter() {
+            if matches!(interaction, Interaction::Pressed) {
+                dragging.0 = true;
+                *mode = MoonRotationMode::Custom;
+                break;
+            }
+        }
+    }
+
+    if !dragging.0 { return; }
+    drag_active.0 = true;
+
+    let frac = right_panel_slider_fraction(cursor, window.width());
+    custom_period.0 = MOON_PERIOD_MIN_DAYS + frac * (MOON_PERIOD_MAX_DAYS - MOON_PERIOD_MIN_DAYS);
+}
+
+pub fn update_moon_rotation_ui(
+    mode: Res<MoonRotationMode>,
+    custom_period: Res<MoonCustomPeriodDays>,
+    mut buttons: Query<(&MoonModeButton, &mut BackgroundColor)>,
+    mut fills: Query<&mut Node, With<MoonPeriodFill>>,
+    mut labels: Query<&mut Text, With<MoonPeriodLabel>>,
+) {
+    if !mode.is_changed() && !custom_period.is_changed() { return; }
+
+    for (btn, mut bg) in buttons.iter_mut() {
+        *bg = BackgroundColor(if btn.0 == *mode { bg_tab_active() } else { bg_tab_inactive() });
+    }
+
+    let frac = ((custom_period.0 - MOON_PERIOD_MIN_DAYS) / (MOON_PERIOD_MAX_DAYS - MOON_PERIOD_MIN_DAYS))
+        .clamp(0.0, 1.0) as f32;
+    for mut node in fills.iter_mut() {
+        node.width = Val::Percent(frac * 100.0);
+    }
+    for mut text in labels.iter_mut() {
+        *text = Text::new(format!("{:.1} d", custom_period.0));
     }
 }

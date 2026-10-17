@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::time::{calendar::sim_time_to_date, SimTime};
 use crate::simulation::clock::MasterClock;
+use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SliderDragActive};
 
 // ── State ────────────────────────────────────────────────────────────────────
 
@@ -56,8 +57,33 @@ pub enum ClockButton {
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum SliderKind {
     Year,
+    Month,
     Day,
 }
+
+// ── Rotation-degree slider state ──────────────────────────────────────────────
+
+#[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
+pub enum SelectedRotBody {
+    #[default]
+    Earth,
+    Moon,
+}
+
+#[derive(Resource, Default)]
+pub struct DraggingRotDegree(pub bool);
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct RotBodyButton(pub SelectedRotBody);
+
+#[derive(Component)]
+pub struct RotDegreeSlider;
+
+#[derive(Component)]
+pub struct RotDegreeFill;
+
+#[derive(Component)]
+pub struct RotDegreeLabel;
 
 #[derive(Component)]
 pub struct SliderFill(pub SliderKind);
@@ -265,10 +291,95 @@ pub fn spawn_time_ui(mut commands: Commands) {
                             ..default()
                         })
                         .with_children(|row| {
-                            spawn_slider_group(row, SliderKind::Year, "Year");
-                            spawn_slider_group(row, SliderKind::Day, "Day ");
+                            spawn_slider_group(row, SliderKind::Year,  "Year");
+                            spawn_slider_group(row, SliderKind::Month, "30d ");
+                            spawn_slider_group(row, SliderKind::Day,   "Day ");
+                        });
+
+                    // ── Row 3: rotation degree slider ─────────────────────────
+                    content
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(5.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            row.spawn((
+                                Text::new("Rot."),
+                                TextFont { font_size: 11.0, ..default() },
+                                TextColor(Color::srgb(0.6, 0.65, 0.78)),
+                                Node { width: Val::Px(28.0), ..default() },
+                            ));
+                            spawn_rot_body_button(row, SelectedRotBody::Earth, "Earth", true,
+                                "Earth rotation  (sidereal day ≈ 23h 56m)");
+                            spawn_rot_body_button(row, SelectedRotBody::Moon, "Moon", false,
+                                "Moon rotation  (period follows rotation mode)");
+                            row.spawn((
+                                Button,
+                                Node {
+                                    flex_grow: 1.0,
+                                    height: Val::Px(10.0),
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.18, 0.18, 0.22)),
+                                RotDegreeSlider,
+                            ))
+                            .with_children(|track| {
+                                track.spawn((
+                                    Node {
+                                        width: Val::Percent(0.0),
+                                        height: Val::Percent(100.0),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgb(0.72, 0.42, 0.22)),
+                                    RotDegreeFill,
+                                ));
+                            });
+                            row.spawn((
+                                Text::new("  0°"),
+                                TextFont { font_size: 11.0, ..default() },
+                                TextColor(Color::srgb(0.75, 0.82, 0.95)),
+                                Node { width: Val::Px(44.0), ..default() },
+                                RotDegreeLabel,
+                            ));
                         });
                 });
+        });
+}
+
+fn spawn_rot_body_button(
+    parent: &mut ChildBuilder,
+    body: SelectedRotBody,
+    label: &str,
+    active: bool,
+    tooltip: &'static str,
+) {
+    parent
+        .spawn((
+            Button,
+            Node {
+                width: Val::Px(36.0),
+                height: Val::Px(20.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(if active {
+                Color::srgb(0.24, 0.26, 0.40)
+            } else {
+                Color::srgb(0.12, 0.12, 0.18)
+            }),
+            RotBodyButton(body),
+            TooltipText(tooltip),
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Text::new(label),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(Color::srgb(0.85, 0.88, 1.0)),
+            ));
         });
 }
 
@@ -399,9 +510,11 @@ pub fn slider_interaction(
     tracks: Query<(&Interaction, &SliderTrack)>,
     mut clock: ResMut<MasterClock>,
     mut dragging: ResMut<DraggingTimeSlider>,
+    mut drag_active: ResMut<SliderDragActive>,
 ) {
     if !mouse.pressed(MouseButton::Left) {
         dragging.0 = None;
+        drag_active.0 = false;
         return;
     }
     let Ok(window) = windows.get_single() else { return };
@@ -421,6 +534,7 @@ pub fn slider_interaction(
     }
 
     let Some(active) = dragging.0 else { return };
+    drag_active.0 = true;
 
     // Fraction computed from layout constants + logical window width — avoids
     // GlobalTransform which returns physical pixels on Retina displays while
@@ -434,6 +548,13 @@ pub fn slider_interaction(
             let day_base = (new_s / 86_400.0).floor() * 86_400.0;
             clock.sim_time = SimTime::from_seconds(day_base + day_s);
         }
+        SliderKind::Month => {
+            // 30-day window: drag sets position within current 30-day period.
+            const PERIOD_S: f64 = 30.0 * 86_400.0;
+            let period_base = (clock.sim_time.seconds / PERIOD_S).floor() * PERIOD_S;
+            let offset = (fraction * PERIOD_S).min(PERIOD_S - 1.0);
+            clock.sim_time = SimTime::from_seconds(period_base + offset);
+        }
         SliderKind::Day => {
             let day_base = (clock.sim_time.seconds / 86_400.0).floor() * 86_400.0;
             // Cap at 86399 s so the slider never rolls into the next day.
@@ -444,19 +565,20 @@ pub fn slider_interaction(
 }
 
 /// Fraction (0–1) for a time slider using layout constants + logical window width.
-/// Constants must match the values hard-coded in spawn_time_ui / spawn_slider_group.
+/// Constants must match spawn_time_ui / spawn_slider_group (3 equal groups).
 fn time_slider_fraction(cursor: Vec2, kind: SliderKind, window_width: f32) -> f64 {
     const PANEL_PAD: f32 = 6.0;   // left/right padding on BottomPanelContent
-    const GROUP_GAP: f32 = 14.0;  // column_gap between the two slider groups
-    const LABEL_W:   f32 = 28.0;  // fixed width of the kind label ("Year"/"Day ")
+    const GROUP_GAP: f32 = 14.0;  // column_gap between the three slider groups
+    const LABEL_W:   f32 = 28.0;  // fixed width of the kind label
     const INNER_GAP: f32 = 5.0;   // column_gap inside each slider group
     const VALUE_W:   f32 = 44.0;  // fixed width of the value readout text
 
-    let group_w  = (window_width - 2.0 * PANEL_PAD - GROUP_GAP) / 2.0;
+    let group_w  = (window_width - 2.0 * PANEL_PAD - 2.0 * GROUP_GAP) / 3.0;
     let track_w  = (group_w - LABEL_W - 2.0 * INNER_GAP - VALUE_W).max(1.0);
     let group_x  = match kind {
-        SliderKind::Year => PANEL_PAD,
-        SliderKind::Day  => PANEL_PAD + group_w + GROUP_GAP,
+        SliderKind::Year  => PANEL_PAD,
+        SliderKind::Month => PANEL_PAD + group_w + GROUP_GAP,
+        SliderKind::Day   => PANEL_PAD + 2.0 * (group_w + GROUP_GAP),
     };
     let track_left = group_x + LABEL_W + INNER_GAP;
 
@@ -567,22 +689,151 @@ pub fn update_time_ui(
     }
 
     let sim_s = clock.sim_time.seconds;
-    let year_frac =
-        ((sim_s + YEAR_HALF_S) / (2.0 * YEAR_HALF_S)).clamp(0.0, 1.0) as f32;
-    let day_frac = (sim_s.rem_euclid(86_400.0) / 86_400.0) as f32;
+    let year_frac  = ((sim_s + YEAR_HALF_S) / (2.0 * YEAR_HALF_S)).clamp(0.0, 1.0) as f32;
+    let month_frac = (sim_s.rem_euclid(30.0 * 86_400.0) / (30.0 * 86_400.0)) as f32;
+    let day_frac   = (sim_s.rem_euclid(86_400.0) / 86_400.0) as f32;
 
     for (fill, mut node) in fills.iter_mut() {
         match fill.0 {
-            SliderKind::Year => node.width = Val::Percent(year_frac * 100.0),
-            SliderKind::Day => node.width = Val::Percent(day_frac * 100.0),
+            SliderKind::Year  => node.width = Val::Percent(year_frac  * 100.0),
+            SliderKind::Month => node.width = Val::Percent(month_frac * 100.0),
+            SliderKind::Day   => node.width = Val::Percent(day_frac   * 100.0),
         }
     }
 
     let d = sim_time_to_date(clock.sim_time);
+    let month_day = (sim_s.rem_euclid(30.0 * 86_400.0) / 86_400.0).floor() as u32 + 1;
     for (val_label, mut text) in value_texts.iter_mut() {
         match val_label.0 {
-            SliderKind::Year => *text = Text::new(format!("{:4}", d.year)),
-            SliderKind::Day  => *text = Text::new(format!("{:02}:{:02}", d.hour, d.minute)),
+            SliderKind::Year  => *text = Text::new(format!("{:4}", d.year)),
+            SliderKind::Month => *text = Text::new(format!("D{:2}", month_day)),
+            SliderKind::Day   => *text = Text::new(format!("{:02}:{:02}", d.hour, d.minute)),
         }
+    }
+}
+
+// ── Rotation-degree slider systems ────────────────────────────────────────────
+
+// Earth sidereal rotation period and Moon mean orbital/rotation period (sync).
+const EARTH_SIDEREAL_S: f64 = 86_164.1;
+const MOON_SYNC_S:       f64 = 27.321_661 * 86_400.0;
+
+fn rotation_period_s(body: SelectedRotBody, mode: MoonRotationMode, custom_days: f64) -> f64 {
+    match body {
+        SelectedRotBody::Earth => EARTH_SIDEREAL_S,
+        SelectedRotBody::Moon  => match mode {
+            MoonRotationMode::Synchronous => MOON_SYNC_S,
+            MoonRotationMode::NoRotation  => 0.0,
+            MoonRotationMode::Custom      => custom_days * 86_400.0,
+        }
+    }
+}
+
+fn body_rotation_degree(t_s: f64, body: SelectedRotBody, mode: MoonRotationMode, custom_days: f64) -> f64 {
+    let period = rotation_period_s(body, mode, custom_days);
+    if period <= 0.0 { return 0.0; }
+    (t_s / period).rem_euclid(1.0) * 360.0
+}
+
+fn time_from_degree(degree: f64, current_t_s: f64, body: SelectedRotBody, mode: MoonRotationMode, custom_days: f64) -> f64 {
+    let period = rotation_period_s(body, mode, custom_days);
+    if period <= 0.0 { return current_t_s; }
+    let n = (current_t_s / period).floor();
+    n * period + (degree / 360.0) * period
+}
+
+/// Fraction (0–1) for the rotation-degree slider in row 3 of the bottom panel.
+/// Constants must match spawn_time_ui row 3 layout:
+///   label 28, body button × 2 at 36 each, value 44, column_gap 5, panel_pad 6.
+fn rot_degree_slider_fraction(cursor: Vec2, window_width: f32) -> f64 {
+    const PANEL_PAD: f32 = 6.0;
+    const COL_GAP:   f32 = 5.0;
+    const LABEL_W:   f32 = 28.0;
+    const BTN_W:     f32 = 36.0;
+    const N_BTNS:    f32 = 2.0;
+    const VALUE_W:   f32 = 44.0;
+    // 5 children → 4 col-gaps; 3 are before the slider
+    let track_left = PANEL_PAD + LABEL_W + COL_GAP + BTN_W + COL_GAP + BTN_W + COL_GAP;
+    let track_w    = (window_width - 2.0 * PANEL_PAD - LABEL_W - N_BTNS * BTN_W - VALUE_W - 4.0 * COL_GAP).max(1.0);
+    ((cursor.x - track_left) / track_w).clamp(0.0, 1.0) as f64
+}
+
+pub fn rot_body_button_system(
+    mut buttons: Query<(&Interaction, &RotBodyButton), Changed<Interaction>>,
+    mut selected: ResMut<SelectedRotBody>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            *selected = btn.0;
+        }
+    }
+}
+
+pub fn rot_degree_slider_interaction(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    sliders: Query<&Interaction, With<RotDegreeSlider>>,
+    selected: Res<SelectedRotBody>,
+    mode: Res<MoonRotationMode>,
+    custom_period: Res<MoonCustomPeriodDays>,
+    mut clock: ResMut<MasterClock>,
+    mut dragging: ResMut<DraggingRotDegree>,
+    mut drag_active: ResMut<SliderDragActive>,
+) {
+    if !mouse.pressed(MouseButton::Left) {
+        dragging.0 = false;
+        drag_active.0 = false;
+        return;
+    }
+
+    let Ok(window) = windows.get_single() else { return };
+    let Some(cursor) = window.cursor_position() else { return };
+
+    if mouse.just_pressed(MouseButton::Left) {
+        dragging.0 = false;
+        for interaction in sliders.iter() {
+            if matches!(interaction, Interaction::Pressed) {
+                dragging.0 = true;
+                break;
+            }
+        }
+    }
+
+    if !dragging.0 { return; }
+    drag_active.0 = true;
+
+    let frac   = rot_degree_slider_fraction(cursor, window.width()).min(0.9999);
+    let degree = frac * 360.0;
+    let new_t  = time_from_degree(degree, clock.sim_time.seconds, *selected, *mode, custom_period.0);
+    clock.sim_time = SimTime::from_seconds(new_t);
+}
+
+pub fn update_rot_degree_ui(
+    clock: Res<MasterClock>,
+    selected: Res<SelectedRotBody>,
+    mode: Res<MoonRotationMode>,
+    custom_period: Res<MoonCustomPeriodDays>,
+    mut buttons: Query<(&RotBodyButton, &mut BackgroundColor)>,
+    mut fills: Query<&mut Node, With<RotDegreeFill>>,
+    mut labels: Query<&mut Text, With<RotDegreeLabel>>,
+) {
+    if selected.is_changed() {
+        for (btn, mut bg) in buttons.iter_mut() {
+            *bg = BackgroundColor(if btn.0 == *selected {
+                Color::srgb(0.24, 0.26, 0.40)
+            } else {
+                Color::srgb(0.12, 0.12, 0.18)
+            });
+        }
+    }
+
+    let angle = body_rotation_degree(clock.sim_time.seconds, *selected, *mode, custom_period.0);
+    let frac  = (angle / 360.0) as f32;
+
+    for mut node in fills.iter_mut() {
+        node.width = Val::Percent(frac * 100.0);
+    }
+    for mut text in labels.iter_mut() {
+        *text = Text::new(format!("{:3.0}°", angle));
     }
 }

@@ -4,14 +4,17 @@ pub mod controls;
 pub mod time;
 
 use controls::{
-    body_size_slider_interaction, control_panel_toggle, spawn_control_panel, tab_button_system,
-    toggle_button_system, update_body_size_ui, update_control_panel_visibility, update_tab_display,
-    update_toggle_buttons, ActiveControlTab, ControlPanelCollapsed, DraggingBodySlider,
+    body_size_slider_interaction, control_panel_toggle, moon_mode_button_system,
+    moon_period_slider_interaction, spawn_control_panel, tab_button_system, toggle_button_system,
+    update_body_size_ui, update_control_panel_visibility, update_moon_rotation_ui,
+    update_tab_display, update_toggle_buttons, ActiveControlTab, ControlPanelCollapsed,
+    DraggingBodySlider, DraggingMoonPeriod,
 };
 use time::{
     bottom_panel_toggle, button_hover_system, clock_button_system, slider_interaction,
     spawn_time_ui, spawn_tooltip, tooltip_system, update_bottom_panel_visibility, update_time_ui,
-    BottomPanelCollapsed, DraggingTimeSlider,
+    rot_body_button_system, rot_degree_slider_interaction, update_rot_degree_ui,
+    BottomPanelCollapsed, DraggingTimeSlider, DraggingRotDegree, SelectedRotBody,
 };
 
 pub struct UiPlugin;
@@ -22,7 +25,10 @@ impl Plugin for UiPlugin {
             .init_resource::<ControlPanelCollapsed>()
             .init_resource::<ActiveControlTab>()
             .init_resource::<DraggingBodySlider>()
+            .init_resource::<DraggingMoonPeriod>()
             .init_resource::<DraggingTimeSlider>()
+            .init_resource::<SelectedRotBody>()
+            .init_resource::<DraggingRotDegree>()
             .add_systems(Startup, (spawn_time_ui, spawn_control_panel, spawn_tooltip))
             .add_systems(
                 Update,
@@ -35,6 +41,15 @@ impl Plugin for UiPlugin {
                     update_time_ui,
                     bottom_panel_toggle,
                     update_bottom_panel_visibility,
+                    // Rotation-degree slider
+                    rot_body_button_system,
+                    rot_degree_slider_interaction,
+                    update_rot_degree_ui,
+                ),
+            )
+            .add_systems(
+                Update,
+                (
                     // Control panel
                     control_panel_toggle,
                     update_control_panel_visibility,
@@ -44,6 +59,9 @@ impl Plugin for UiPlugin {
                     update_toggle_buttons,
                     body_size_slider_interaction,
                     update_body_size_ui.after(body_size_slider_interaction),
+                    moon_mode_button_system,
+                    moon_period_slider_interaction,
+                    update_moon_rotation_ui.after(moon_period_slider_interaction),
                 ),
             );
     }

@@ -10,7 +10,7 @@ use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, update_labels, La
 use lighting::setup_lighting;
 use orientation::{
     configure_orientation_gizmos, draw_orientation_widget, spawn_orientation_labels,
-    EquatorVisible, OrientationBgGizmos, OrientationGizmos, OrientationVisible,
+    BodyLinesVisible, EquatorVisible, OrientationBgGizmos, OrientationGizmos, OrientationVisible,
     OrbitsVisible, RightPanelPx, RotationAxesVisible,
 };
 use overlays::{draw_equators, draw_orbit_trails, draw_rotation_axes};
@@ -29,6 +29,7 @@ impl Plugin for RenderingPlugin {
             .init_resource::<OrbitsVisible>()
             .init_resource::<RotationAxesVisible>()
             .init_resource::<EquatorVisible>()
+            .init_resource::<BodyLinesVisible>()
             .init_resource::<RightPanelPx>()
             .add_systems(
                 Startup,

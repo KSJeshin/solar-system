@@ -22,6 +22,10 @@ impl Default for RotationAxesVisible { fn default() -> Self { Self(true) } }
 pub struct EquatorVisible(pub bool);
 impl Default for EquatorVisible { fn default() -> Self { Self(false) } }
 
+#[derive(Resource)]
+pub struct BodyLinesVisible(pub bool);
+impl Default for BodyLinesVisible { fn default() -> Self { Self(true) } }
+
 /// Width in logical pixels occupied by the right control panel.
 /// Updated by the UI panel toggle system so the orb stays in the top-right
 /// corner of the available 3-D viewport area.

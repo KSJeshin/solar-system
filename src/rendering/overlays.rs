@@ -7,32 +7,53 @@ use crate::simulation::clock::MasterClock;
 use crate::simulation::state::CurrentSimState;
 use super::bodies::BodyMarker;
 use super::scale::ScaleConfig;
-use super::orientation::{EquatorVisible, OrbitsVisible, RotationAxesVisible};
+use super::orientation::{BodyLinesVisible, EquatorVisible, OrbitsVisible, RotationAxesVisible};
 
 pub fn draw_orbit_trails(
     mut gizmos: Gizmos,
-    visible: Res<OrbitsVisible>,
+    orbits_visible: Res<OrbitsVisible>,
+    body_lines_visible: Res<BodyLinesVisible>,
     sim_state: Res<CurrentSimState>,
     scale: Res<ScaleConfig>,
 ) {
-    if !visible.0 { return; }
+    let show_orbits = orbits_visible.0;
+    let show_lines  = body_lines_visible.0;
+    if !show_orbits && !show_lines { return; }
+
     let state = &sim_state.0;
 
-    let sun_pos   = scale.ecliptic_to_bevy(state.sun.position_m);
-    let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
+    let sun_pos     = scale.ecliptic_to_bevy(state.sun.position_m);
+    let earth_pos   = scale.ecliptic_to_bevy(state.earth.position_m);
+    let moon_offset = state.moon.position_m - state.earth.position_m;
+    let moon_pos    = earth_pos
+        + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
 
-    // Earth orbit lies in the ecliptic plane (Bevy XZ, normal = +Y).
+    // ── Body lines ────────────────────────────────────────────────────────────
+    if show_lines {
+        gizmos.line(earth_pos, sun_pos,
+            Color::srgba(1.00, 0.88, 0.35, 0.22)); // Earth-Sun
+        gizmos.line(earth_pos, moon_pos,
+            Color::srgba(0.62, 0.62, 0.80, 0.28)); // Earth-Moon
+    }
+
+    if !show_orbits { return; }
+
+    // ── Earth orbit (ecliptic plane, normal = +Y) ─────────────────────────────
     let earth_r      = (state.earth.position_m - state.sun.position_m).length();
     let earth_r_disp = (earth_r * scale.display_per_m) as f32;
     draw_ring(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp, 72,
         Color::srgba(0.30, 0.48, 0.82, 0.30));
+    draw_orbit_arrow(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp,
+        PI * 0.75, Color::srgba(0.40, 0.58, 0.92, 0.70));
 
-    // Moon orbit is tilted 5.145° to the ecliptic with ascending node at Ω = 125.044° (J2000.0).
-    // Draw centered on Earth's current position so it tracks Earth along its orbit.
+    // ── Moon orbit (tilted 5.145°, ascending node Ω J2000.0) ─────────────────
     let moon_r      = (state.moon.position_m - state.earth.position_m).length();
     let moon_r_disp = (moon_r * scale.display_per_m * scale.moon_distance_factor) as f32;
-    draw_ring(&mut gizmos, earth_pos, moon_orbit_normal_bevy(), moon_r_disp, 72,
+    let moon_normal = moon_orbit_normal_bevy();
+    draw_ring(&mut gizmos, earth_pos, moon_normal, moon_r_disp, 72,
         Color::srgba(0.50, 0.50, 0.68, 0.25));
+    draw_orbit_arrow(&mut gizmos, earth_pos, moon_normal, moon_r_disp,
+        PI * 0.75, Color::srgba(0.60, 0.60, 0.78, 0.65));
 }
 
 /// Moon orbital plane normal in Bevy world space at J2000.0.
@@ -144,6 +165,28 @@ pub fn draw_equators(
         };
         draw_ring(&mut gizmos, transform.translation, north, eq_r, 64, color);
     }
+}
+
+/// Arrowhead on an orbit circle at `angle`, pointing in the direction of increasing angle.
+fn draw_orbit_arrow(
+    gizmos: &mut Gizmos,
+    center: Vec3,
+    normal: Vec3,
+    radius: f32,
+    angle: f32,
+    color: Color,
+) {
+    let aux   = if normal.dot(Vec3::X).abs() < 0.9 { Vec3::X } else { Vec3::Z };
+    let u_dir = normal.cross(aux).normalize();
+    let v_dir = normal.cross(u_dir).normalize();
+
+    let tip  = center + u_dir * angle.cos() * radius + v_dir * angle.sin() * radius;
+    let tang = (-u_dir * angle.sin() + v_dir * angle.cos()).normalize(); // direction of motion
+    let radial = (u_dir * angle.cos() + v_dir * angle.sin()).normalize(); // outward radial
+
+    let wing = radius * 0.09;
+    gizmos.line(tip, tip - tang * wing + radial * wing * 0.45, color);
+    gizmos.line(tip, tip - tang * wing - radial * wing * 0.45, color);
 }
 
 /// Ring (circle) perpendicular to `normal`, generic over gizmo config group.

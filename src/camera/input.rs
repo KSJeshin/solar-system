@@ -3,7 +3,7 @@ use bevy::{
     prelude::*,
 };
 use super::controller::OrbitCamera;
-use crate::simulation::OrbitFreezeActive;
+use crate::simulation::{OrbitFreezeActive, SliderDragActive};
 
 pub fn orbit_input(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -13,9 +13,10 @@ pub fn orbit_input(
     mut cam: ResMut<OrbitCamera>,
     mut freeze: ResMut<OrbitFreezeActive>,
     ui_nodes: Query<&Interaction, With<Node>>,
+    slide_active: Res<SliderDragActive>,
 ) {
     let over_ui = ui_nodes.iter().any(|i| !matches!(i, Interaction::None));
-    if over_ui {
+    if over_ui || slide_active.0 {
         motion.clear();
         scroll.clear();
         freeze.0 = false;
