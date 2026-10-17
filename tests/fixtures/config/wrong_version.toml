@@ -1,0 +1,3 @@
+schema_version = 99
+name = "test"
+value = 42.0

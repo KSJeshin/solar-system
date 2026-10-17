@@ -1,0 +1,44 @@
+schema_version = 1
+
+[body]
+name = "sun"
+description = "Central star of the solar system"
+
+[physical.mean_radius]
+value = 695_700_000.0
+unit = "m"
+description = "Mean photospheric radius (IAU 2015 nominal)"
+source = "IAU 2015 nominal solar values"
+source_id = "Prša et al. 2016, AJ, 152, 41"
+
+[physical.mass]
+value = 1.989e30
+unit = "kg"
+description = "Total mass (derived from GM_sun / G)"
+source = "IAU 2015 nominal solar values"
+source_id = "Prša et al. 2016, AJ, 152, 41"
+
+[rotational.obliquity_deg]
+value = 7.25
+unit = "deg"
+description = "Axial tilt of solar equator relative to ecliptic plane"
+source = "IAU WGCCRE 2015"
+source_id = "Archinal et al. 2018, CeMDA, 130, 22"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[rotational.period_sidereal_s]
+value = 2_192_832.0
+unit = "s"
+description = "Sidereal rotation period at equator (~25.38 days)"
+source = "NASA GSFC Sun Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html"
+
+[rotational.initial_prime_meridian_deg]
+value = 84.176
+unit = "deg"
+description = "Prime meridian angle at J2000.0"
+source = "IAU WGCCRE 2015"
+source_id = "Archinal et al. 2018, CeMDA, 130, 22"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"

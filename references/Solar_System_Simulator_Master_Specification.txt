@@ -1,0 +1,1479 @@
+SOLAR SYSTEM LEARNING SIMULATOR
+MASTER SOFTWARE REQUIREMENTS, ARCHITECTURE, DEVELOPMENT AND ACCEPTANCE SPECIFICATION
+
+Document status: Implementation baseline
+Prepared: 16 October 2026
+Target release: Version 1.0
+Implementation stack: Rust + Bevy
+Development host: macOS
+Target platforms: macOS and Windows
+
+======================================================================
+0. DOCUMENT PURPOSE AND AUTHORITY
+======================================================================
+
+This document is the consolidated implementation authority for developing, testing, packaging and handing over the Solar System Learning Simulator. It replaces the scattered design discussion as the primary developer reference.
+
+The developer shall implement the complete Version 1 scope defined herein without requiring further functional clarification. Where visual tuning is inherently empirical, the developer shall use the acceptance criteria and design priorities in this document, create a small reversible prototype, select the clearest educational result, record the choice, and continue without reopening the overall architecture.
+
+The governing development cycle is:
+
+    IMPLEMENT -> AUTOMATIC TEST -> VISUAL CHECK -> CORRECT -> CONFIRM
+    -> RECORD CHECKPOINT -> ADD NEXT CAPABILITY
+
+No stage shall be considered complete merely because code compiles. Each stage requires the stated automatic and visual acceptance checks.
+
+======================================================================
+1. PRODUCT OBJECTIVE
+======================================================================
+
+1.1 Objective
+
+Develop an interactive 3-D educational simulator initially covering the Sun-Earth-Moon system. The simulator shall help a learner understand celestial motion and geometry through a common underlying astronomical model, multiple synchronized viewpoints, controlled experiments, numerical information and guided learning scenarios.
+
+1.2 Expansion objective
+
+The architecture shall permit later addition of planets, moons, spacecraft, asteroids and other celestial bodies without redesigning the core simulation, time, camera, rendering, persistence or learning infrastructure.
+
+1.3 Product character
+
+The product is an educational astronomical simulator, not merely an animation and not a professional ephemeris or spacecraft-navigation package.
+
+1.4 Design priorities, in order
+
+1. Astronomical and geometrical correctness within the declared V1 accuracy level.
+2. Educational clarity.
+3. Smooth and intuitive interaction.
+4. Separation of model and presentation.
+5. Cross-platform maintainability.
+6. Extensibility.
+7. Decorative realism.
+
+Photorealism shall not compromise clarity, performance or maintainability.
+
+======================================================================
+2. VERSION 1 SCOPE
+======================================================================
+
+2.1 Included bodies
+
+- Sun
+- Earth
+- Moon
+
+2.2 Included learning subjects
+
+- Earth rotation and day/night.
+- Earth revolution around the Sun and the year.
+- Solar day versus sidereal day.
+- Earth's axial tilt.
+- Equinoxes, solstices and seasons.
+- Months and annual markers overlaid along Earth's orbit.
+- Tropic of Cancer and Tropic of Capricorn.
+- Arctic Circle and Antarctic Circle.
+- Solar altitude, azimuth, rising, setting and local solar noon.
+- Polar day and polar night.
+- Moon revolution around Earth.
+- Moon axial rotation and tidal locking.
+- Lunar libration in Realistic Mode.
+- Moon phases generated geometrically.
+- Sidereal lunar month versus synodic phase cycle.
+- Moon altitude, azimuth, rising and setting.
+- Solar eclipse geometry.
+- Lunar eclipse geometry.
+- Why eclipses do not occur every lunar month.
+- True scale versus educational/non-physical display scale.
+- Sun-, Earth- and Moon-centred reference frames.
+- Surface observer viewpoint.
+
+2.3 Explicitly deferred beyond V1
+
+The following shall not delay or complicate V1:
+
+- Full Newtonian N-body gravitational integration.
+- Professional JPL Horizons ephemeris integration.
+- Spacecraft-navigation accuracy.
+- High-precision Earth orientation parameters, polar motion, detailed precession and nutation.
+- High-precision physical lunar libration/orientation models.
+- Atmospheric refraction, atmospheric scattering, weather and cloud effects.
+- Touchscreen as a supported baseline input.
+- Browser/WebAssembly distribution.
+- Mandatory network services, accounts, telemetry or cloud storage.
+- Additional planets and moons.
+- Rigid-body game physics.
+- Ultra-high-resolution or photorealistic surface assets.
+
+======================================================================
+3. LOCKED TECHNOLOGY AND DEPLOYMENT
+======================================================================
+
+3.1 Language and engine
+
+- Programming language: Rust.
+- Application/ECS/3-D engine: Bevy.
+- Same primary Rust + Bevy source tree for macOS and Windows.
+- Platform-specific code shall be isolated to packaging or unavoidable operating-system integration.
+
+3.2 Packaging
+
+The project shall produce:
+
+- A native macOS application package.
+- A native Windows application package/executable.
+
+The end user shall not require Rust, Cargo, Bevy tools, an IDE, Python, a compiler or programming knowledge.
+
+3.3 Operation
+
+Core operation shall be offline-first. All required data, fonts, textures, learning scenarios and presets shall be bundled locally.
+
+3.4 Performance target
+
+- Target interactive rendering: 60 FPS.
+- Acceptable fallback: 30 FPS.
+- Balanced rendering profile is the default.
+- Performance, Balanced and High profiles shall be available.
+- Rendering degradation shall never alter astronomical accuracy or authoritative simulation state.
+
+======================================================================
+4. FUNDAMENTAL ARCHITECTURAL RULES
+======================================================================
+
+4.1 Mandatory separation
+
+    AUTHORITATIVE DATA / CONFIGURATION
+                  |
+                  v
+          ASTRONOMICAL MODEL
+                  |
+                  v
+           SIMULATION STATE
+                  |
+        +---------+----------+
+        |         |          |
+        v         v          v
+    Rendering   Camera   Information/Analysis
+        \         |          /
+         \        |         /
+          v       v        v
+        Interaction / UI / Learning
+
+4.2 Model independence
+
+Astronomy calculations shall not depend on:
+
+- Camera position.
+- UI state.
+- Render scale.
+- Texture selection.
+- Shadow-map quality.
+- Open/collapsed menus.
+- Learning-scenario presentation.
+
+4.3 Authoritative arithmetic
+
+- Astronomical/model calculations shall use f64.
+- Internal scientific base quantities shall consistently use metres, seconds, kilograms and radians where practical.
+- Learner-facing displays may use kilometres, astronomical units, hours, days and degrees.
+- The authoritative state shall be derived from simulation time, not accumulated from rendered frames.
+
+4.4 Scaling rule
+
+Non-physical body-size and distance scaling shall be applied only after astronomical calculation. True Scale, Educational Scale and Custom Scale shall not change:
+
+- Orbital angle.
+- Rotational orientation.
+- Phase.
+- Illumination geometry.
+- Eclipse classification.
+- Observer altitude/azimuth.
+- Physical radius or distance values.
+
+4.5 Common model interface
+
+Learning and Realistic models shall produce the same common body/simulation state representation so cameras, overlays, observer calculations, UI and persistence do not require separate implementations.
+
+4.6 Flexible implementation rule
+
+The logical boundaries in this specification are stable. Exact files and functions may be split, combined or relocated during development when that improves clarity. The separation among astronomy, simulation, rendering and interaction shall not be violated.
+
+======================================================================
+5. SIMULATION MODES
+======================================================================
+
+5.1 Learning Mode
+
+Purpose: explain individual concepts clearly through simplified, deterministic relationships.
+
+Baseline behavior:
+
+- Circular Earth orbit.
+- Circular Moon orbit.
+- Constant angular velocities.
+- Configurable Earth axial tilt.
+- Ideal 1:1 lunar tidal locking.
+- Selectable lunar orbital inclination.
+- Motions may be frozen or compared in guided lessons.
+
+5.2 Realistic Mode
+
+Purpose: provide representative astronomical geometry using traceable parameters.
+
+Baseline behavior:
+
+- Keplerian elliptical Earth orbit.
+- Keplerian elliptical and inclined Moon orbit.
+- Varying orbital angular speed.
+- Representative axial tilt, periods, eccentricities, nodes and apsides.
+- Simplified lunar libration.
+- Not ephemeris-grade.
+
+5.3 Explore Mode
+
+Allows free control of time, viewpoint, overlays, scales, observer and model selection.
+
+5.4 Experiment Mode
+
+Allows non-destructive overrides of authoritative parameters and independent motions. The application shall prominently display:
+
+    EXPERIMENT MODE - PARAMETERS MODIFIED
+
+For each changed scientific value show:
+
+- Actual value.
+- Current value.
+- Modified indicator.
+- Reset control.
+
+Experiment Mode shall never overwrite authoritative TOML data.
+
+======================================================================
+6. NUMERICAL AND ASTRONOMICAL MODEL
+======================================================================
+
+6.1 Time
+
+- Use a single master simulation clock.
+- Use a deterministic absolute time representation relative to a defined epoch.
+- Use J2000.0 as the baseline epoch where applicable.
+- Support positive time, negative/reverse navigation and direct date/time jumps.
+- State at a given master time shall be reproducible.
+
+6.2 Learning circular model
+
+For each circular orbit:
+
+    theta(t) = theta0 + 2*pi*(t-t0)/T
+
+Positions shall be derived analytically from theta and the assigned orbital/reference plane.
+
+6.3 Realistic Keplerian model
+
+For elliptical orbits:
+
+    M = M0 + n*(t-t0)
+    n = 2*pi/T
+    M = E - e*sin(E)
+
+The implementation shall solve Kepler's equation robustly, derive true anomaly and transform the orbital-plane position using the configured orbital elements.
+
+6.4 Hierarchical body relationships
+
+- Earth position is calculated relative to Sun.
+- Moon position is calculated relative to Earth.
+- Moon global position equals Earth global position plus Moon Earth-relative position transformed into the global frame.
+- The body registry shall support arbitrary parent/reference bodies for future additions.
+
+6.5 Rotation
+
+- Earth sidereal rotation is calculated from master time.
+- Solar-day behavior emerges from Earth rotation plus Earth revolution.
+- Moon sidereal rotation is calculated from master time.
+- Ideal tidal locking uses a rotation period equal to the lunar sidereal orbital period, with the correct initial orientation.
+- Synodic lunar behavior emerges from Moon orbit plus Earth orbit, not from an independent phase timer.
+
+6.6 Illumination
+
+- Sun illumination direction derives from model geometry.
+- Moon phases derive from Sun-Moon-observer geometry.
+- Phase images shall not be texture-swapped.
+- The renderer shall illuminate the Moon from the actual calculated direction.
+- The information layer may calculate phase angle, illuminated fraction, waxing/waning and phase label.
+
+6.7 Eclipses
+
+- Solar and lunar eclipses shall arise from actual calculated alignment and shadow geometry.
+- Umbra and penumbra shall be computed by the model and visualized separately as optional educational overlays.
+
+6.8 Libration
+
+- Learning Mode default: perfect ideal synchronous rotation without libration.
+- Realistic Mode: simplified libration in longitude and latitude.
+- User can compare Ideal Tidal Lock with Realistic Libration.
+
+6.9 Accuracy declaration
+
+Realistic Mode shall correctly reproduce the principal geometrical, rotational and Keplerian relationships for educational use. It shall not be represented as suitable for spacecraft navigation, professional event prediction or precision ephemeris generation.
+
+======================================================================
+7. DATA SOURCES, UNITS AND PROVENANCE
+======================================================================
+
+7.1 Authority hierarchy
+
+- NASA/JPL shall be the primary astronomical data authority.
+- IAU conventions shall be used where orientation/reference definitions are applicable.
+- Moon surface orientation shall use a Mean-Earth-type convention for V1.
+
+7.2 Parameter metadata
+
+Every authoritative scientific parameter shall retain:
+
+- Value.
+- Unit.
+- Reference epoch where applicable.
+- Reference plane/frame.
+- Source authority.
+- Source identifier/date/version where available.
+- Description sufficient to remove ambiguity.
+
+7.3 Precision
+
+Stored scientific precision and displayed educational precision are separate. The UI shall show suitable rounded values while the model uses the configured authoritative precision.
+
+7.4 No silent science defaults
+
+Missing or invalid critical scientific parameters shall fail validation clearly. The application shall not silently substitute guessed values.
+
+======================================================================
+8. TIME CONTROLS
+======================================================================
+
+8.1 Master clock controls
+
+Required:
+
+- Play.
+- Pause.
+- Forward.
+- Reverse.
+- Adjustable speed.
+- Direct date/time input.
+- Elapsed-time display.
+- Discrete stepping.
+
+8.2 Year slider
+
+The Year slider shall support:
+
+- Manual dragging.
+- Forward play.
+- Reverse play.
+- Pause.
+- Speed control.
+- Month/date markers.
+- Optional season/equinox/solstice/eclipse markers.
+
+It is a coarse master-time control. It consequently advances or reverses Earth rotation/revolution, Moon rotation/revolution, illumination, phases, seasons and eclipse geometry.
+
+8.3 Day slider
+
+The Day slider shall support:
+
+- Manual dragging.
+- Forward play.
+- Reverse play.
+- Pause.
+- 00:00, 06:00, 12:00, 18:00 and 24:00 references.
+
+It is a fine master-time control. Crossing midnight shall update date/year controls.
+
+8.4 Synchronization
+
+Year and Day sliders shall not contain independent astronomical clocks. Both manipulate the master clock and update each other.
+
+8.5 Discrete steps
+
+Provide forward/backward steps for appropriate selections including:
+
+- Minute.
+- Hour.
+- Day.
+- Week.
+- Month.
+- Sidereal day.
+- Solar day.
+- Lunar sidereal orbit/rotation.
+- Earth year.
+
+======================================================================
+9. 3-D CAMERA AND REFERENCE FRAMES
+======================================================================
+
+9.1 Required reference/view modes
+
+- Inertial/global.
+- Sun-centred.
+- Earth-centred.
+- Moon-centred.
+- Top/ecliptic view.
+- Side/ecliptic view.
+- Oblique system view.
+- Free camera.
+- Earth surface observer.
+
+9.2 Important separation
+
+The following are distinct:
+
+- Selected body.
+- Camera target.
+- Follow target.
+- Display/reference frame.
+
+Selecting Earth shall not automatically change the reference frame.
+
+9.3 Controls
+
+- Primary drag: orbit around target.
+- Secondary drag or suitable modifier: pan.
+- Scroll/two-finger scroll: zoom.
+- Click body: select.
+- Double-click body: select and focus.
+- Reset View: restore a safe default.
+- Smooth or immediate camera transitions.
+- All essential navigation shall work without a middle mouse button.
+
+9.4 Follow behavior
+
+Follow shall preserve an intended camera relationship to the selected body as time progresses without necessarily changing the mathematical reference frame.
+
+9.5 Input priority
+
+UI controls shall capture pointer/scroll events before the 3-D camera when the pointer is interacting with a menu, slider or panel.
+
+9.6 Object picking
+
+Picking/selection shall correspond to the visible rendered object, including Educational Scale exaggeration.
+
+9.7 Camera safeguards
+
+No game-style collision engine is required. Provide sensible zoom/clipping safeguards and an always-available Reset View.
+
+======================================================================
+10. EARTH SURFACE OBSERVER
+======================================================================
+
+10.1 Location
+
+- Select any latitude and longitude.
+- Provide presets for Equator, Tropics, polar circles and poles.
+- Observer rotates naturally with Earth.
+
+10.2 Local frame
+
+Calculate and optionally display:
+
+- Zenith/local vertical.
+- Nadir.
+- Horizon plane.
+- North, East, South and West.
+- Local meridian.
+
+10.3 Observer camera
+
+- Free look.
+- Fixed compass direction.
+- Quick look North/East/South/West/Zenith.
+- Track Sun.
+- Track Moon.
+- Reset look direction.
+- Changing view direction shall not change latitude/longitude.
+
+10.4 Sun calculations
+
+Calculate/display:
+
+- Solar altitude.
+- Solar azimuth.
+- Above/below horizon.
+- Geometric sunrise/sunset.
+- Local solar noon.
+- Daily Sun path.
+- Seasonal path comparison.
+- Polar day/night.
+
+Atmospheric refraction is excluded from V1.
+
+10.5 Moon calculations
+
+Calculate/display:
+
+- Lunar altitude.
+- Lunar azimuth.
+- Above/below horizon.
+- Geometric Moonrise/Moonset.
+- Lunar sky path.
+- Correct observer-relative phase orientation.
+
+10.6 Common model requirement
+
+Observer view shall be another view of the same simulation state, not a separately animated sky.
+
+======================================================================
+11. SURFACES, LIGHTING AND OVERLAYS
+======================================================================
+
+11.1 Surface modes
+
+Each relevant body shall support:
+
+1. Plain Surface + Illumination.
+2. Minimally Featured Surface + Illumination.
+
+Earth featured surface: simplified recognisable continents/oceans.
+Moon featured surface: limited recognisable features sufficient to show rotation and libration.
+
+High-detail photographic textures are not required.
+
+11.2 Earth geographical overlays
+
+All individually switchable:
+
+- Equator.
+- Tropic of Cancer.
+- Tropic of Capricorn.
+- Arctic Circle.
+- Antarctic Circle.
+- Latitude/longitude grid.
+- Prime/reference meridian.
+- Selected observer marker.
+- Selected observer meridian.
+- Major Latitude Lines combined toggle.
+
+11.3 Rotational overlays
+
+- Earth axis.
+- Moon axis.
+- Earth surface marker.
+- Moon reference marker.
+- Rotation arrows.
+- Axial-tilt arc.
+
+11.4 Orbital/reference overlays
+
+- Earth orbit.
+- Moon orbit.
+- Ecliptic plane.
+- Earth equatorial plane.
+- Lunar orbital plane.
+- Earth-Sun line.
+- Earth-Moon line.
+- Fixed inertial/reference direction.
+- Vernal/reference direction where used.
+- Line of nodes.
+- Ascending node.
+- Descending node.
+- Perihelion/aphelion.
+- Perigee/apogee.
+- Orbital direction arrows.
+- Month labels.
+- Season/equinox/solstice labels.
+
+11.5 Illumination overlays
+
+- Sunlight direction/rays.
+- Illuminated hemisphere highlight.
+- Day/night terminator.
+- Physical cast shadows.
+- Moon shadow.
+- Earth shadow.
+- Umbra.
+- Penumbra.
+
+Physical illumination calculations and educational overlays shall remain separate.
+
+11.6 Trails
+
+- Off.
+- Short.
+- Full orbit.
+
+Trail samples shall be independent of render frame rate.
+
+======================================================================
+12. SCALE MODES
+======================================================================
+
+12.1 True Scale
+
+Display relative physical dimensions/distances as far as practical.
+
+12.2 Educational Scale
+
+Exaggerate body dimensions and/or separation for understanding. Display a clear Not to Scale indicator.
+
+12.3 Custom Scale
+
+Permit controlled adjustment of:
+
+- Body-size exaggeration.
+- Earth-Moon displayed distance.
+- Earth-Sun displayed distance.
+
+The UI shall prevent custom scaling from being mistaken for model parameter changes.
+
+======================================================================
+13. USER INTERFACE
+======================================================================
+
+13.1 Governing principle
+
+Maximize the 3-D visualization. All controls and information panels shall be collapsible, overlay-based or selectable from a collapsible menu.
+
+13.2 Main groups
+
+- Learn.
+- Time.
+- View.
+- Reference Frame.
+- Scale.
+- Surface.
+- Illumination.
+- Earth Overlays.
+- Orbital Overlays.
+- Observer.
+- Model.
+- Experiment.
+- Information.
+- Save/Load.
+- Settings.
+
+13.3 Time controls
+
+Year and Day sliders shall be readily accessible but minimizable.
+
+13.4 Information panel
+
+Context-sensitive. It may display:
+
+- Date/time and elapsed time.
+- Model/mode.
+- Time speed.
+- Earth rotation/orbit angle and tilt.
+- Moon rotation/orbit angle.
+- Solar/sidereal periods.
+- Sidereal/synodic lunar periods.
+- Phase and illuminated fraction.
+- Observer altitude/azimuth values.
+- Camera/reference frame.
+- Scale status.
+- Experiment modifications.
+
+13.5 Startup
+
+- Launch directly into the simulator.
+- Start paused.
+- Default to Simplified Learning Model.
+- Default to Educational Scale.
+- Default to Featured + Illumination surfaces.
+- Default camera: clear oblique system view.
+- Deterministic configured demonstration state, not current computer time.
+- Minimal default overlays: Earth orbit, Moon orbit, Earth axis and body labels.
+- Show Learn and Explore as primary entry choices.
+- Experiment Mode is accessed primarily through Explore.
+
+13.6 Reset functions
+
+Keep distinct:
+
+- Reset View.
+- Reset Time.
+- Reset Scenario.
+- Reset Experiment.
+- Reset All.
+
+13.7 Preferences
+
+Rendering/full-screen and similar application preferences may persist. The previous astronomical experiment shall not automatically replace the deterministic startup state.
+
+======================================================================
+14. LEARNING SCENARIOS
+======================================================================
+
+All scenarios use the common simulation model. They may configure model mode, camera, scale, overlays, time and Experiment overrides. They shall not duplicate/fake astronomy.
+
+L-01 DAY AND NIGHT
+- Earth-centred/oblique view.
+- Earth rotation, surface marker and terminator.
+- Sun rays optional/on for lesson.
+- Day slider emphasized.
+- Demonstrate sunrise, noon, sunset and midnight.
+
+L-02 SOLAR DAY VS SIDEREAL DAY
+- Show inertial direction, Earth-Sun line and selected meridian.
+- Mark starting state, one sidereal rotation and one solar day.
+- Demonstrate that additional rotation is required because Earth moves in orbit.
+
+L-03 EARTH REVOLUTION AND YEAR
+- Show orbit, direction, months, calendar/date and Year slider.
+- Maintain Earth axis orientation appropriately.
+
+L-04 AXIAL TILT AND SEASONS
+- Show axis, ecliptic, equatorial plane, tropics, polar circles, rays and terminator.
+- Compare tilt 0°, actual and custom.
+- Quick-jump to equinoxes and solstices.
+
+L-05 WHY THE MOON IS TIDALLY LOCKED
+- Earth-centred view.
+- Show lunar orbit, Moon marker, Moon axis and Earth-Moon line.
+- Compare synchronous rotation, no rotation and custom rotation.
+
+L-06 MOON PHASES
+- Synchronized system view and Earth-observer view.
+- Geometric illumination.
+- Phase labels and illuminated fraction.
+
+L-07 SIDEREAL VS SYNODIC MONTH
+- Show inertial reference, Earth orbit, Moon orbit and Sun-relative phase geometry.
+- Demonstrate why one sidereal lunar orbit does not restore the phase.
+
+L-08 SOLAR ECLIPSE
+- Show Sun-Moon-Earth alignment, lunar plane, nodes, umbra and penumbra.
+- Switch external geometry/observer view.
+
+L-09 LUNAR ECLIPSE
+- Show Sun-Earth-Moon alignment, Earth shadow, umbra and penumbra.
+- Switch external geometry/observer view.
+
+L-10 WHY THERE IS NOT AN ECLIPSE EVERY MONTH
+- Compare lunar inclination 0°, realistic and optionally exaggerated.
+- Show ecliptic, lunar plane, nodes and Sun-Earth line.
+
+L-11 SCALE OF THE SYSTEM
+- Compare True, Educational and Custom scale.
+- Explain body-size and distance exaggeration.
+
+L-12 REFERENCE FRAMES
+- Run one common state while switching inertial, Sun-, Earth-, Moon-centred and observer views.
+
+L-13 BUILD THE SYSTEM
+Progressively introduce:
+1. Sun.
+2. Earth orbit.
+3. Earth rotation.
+4. Earth tilt.
+5. Moon orbit.
+6. Moon rotation.
+7. Illumination.
+8. Observer.
+
+L-14 LUNAR LIBRATION
+- Compare ideal tidal lock and simplified realistic libration.
+- Use system and observer views.
+- Show Moon reference meridian/marker and mean Earth-facing direction.
+
+L-15 SUN ACROSS THE SKY
+- Day slider, Year slider and latitude emphasized.
+- Synchronized external Earth and observer views.
+- Show horizon, Sun path, local meridian, zenith and optional geographic lines.
+
+L-16 LATITUDE AND SEASONS
+- Compare Equator, Tropics, polar circles and poles.
+- Show changing daily Sun paths and polar day/night.
+
+L-17 MOON ACROSS THE SKY
+- Day/date and observer latitude emphasized.
+- Show lunar altitude/azimuth, path, phase and local horizon.
+
+L-18 PHASE VS ROTATION
+- Demonstrate that phase is controlled by illumination geometry, not Moon rotation.
+- Compare correct and modified lunar rotation while phase remains Sun-driven.
+
+======================================================================
+15. CONFIGURATION AND PERSISTENCE
+======================================================================
+
+15.1 TOML
+
+Use TOML + Serde for human-authored:
+
+- Body definitions.
+- Astronomical constants and epochs.
+- Reference-frame definitions.
+- Learning scenarios.
+- Built-in presets.
+- Observer presets.
+- Application/settings defaults.
+
+Use explicit unit-bearing field names such as:
+
+- mean_radius_m
+- sidereal_period_s
+- obliquity_deg
+
+15.2 JSON
+
+Use JSON + Serde for runtime-created portable simulation-state files.
+
+15.3 Schema versioning
+
+Every evolving authored/runtime format shall contain schema_version. Provide migration where practical; otherwise reject unsupported versions clearly.
+
+15.4 Save-state content
+
+Save at least:
+
+- Schema version.
+- Simulation time.
+- Model and mode.
+- Scenario.
+- Camera and reference frame.
+- Observer position and look direction.
+- Scale.
+- Surface modes.
+- Active overlays.
+- Experiment overrides.
+- Relevant playback settings.
+
+15.5 Atomic loading
+
+Parse, migrate, validate and construct a candidate state before applying it. On failure, leave the running simulation unchanged.
+
+======================================================================
+16. ERROR HANDLING, LOGGING AND DIAGNOSTICS
+======================================================================
+
+16.1 Learner versus developer
+
+Normal users shall receive concise recovery-oriented messages. Developer Mode may expose technical detail.
+
+16.2 Subsystem labels
+
+Logs shall identify relevant subsystem, including astronomy, simulation, config, render, camera, observer, scenario, persistence and asset.
+
+16.3 Asset fallback
+
+Optional texture/graphics failures shall fall back to simpler rendering, especially Plain Surface + Illumination, without disabling astronomy.
+
+16.4 Critical failures
+
+Invalid core astronomical configuration shall stop the affected model from starting rather than display plausible but incorrect astronomy.
+
+16.5 Isolated scenario failure
+
+A malformed optional scenario shall be disabled/reported without unnecessarily disabling valid simulator capabilities.
+
+16.6 Developer diagnostics
+
+Provide optional:
+
+- FPS/frame time.
+- Simulation-update time.
+- Active entities.
+- Current model/time/frame/scale.
+- Body position/orientation values.
+- Observer bases and altitude/azimuth.
+- Camera target and frame origin.
+- Picking bounds and coordinate axes.
+
+Debug overlays shall remain separate from learner educational overlays.
+
+16.7 Telemetry
+
+No mandatory telemetry or automatic cloud upload in V1.
+
+======================================================================
+17. DEPENDENCY STRATEGY
+======================================================================
+
+17.1 Required baseline
+
+- bevy
+- serde with derive
+- toml
+- serde_json
+- thiserror or equivalent typed-error mechanism
+- a carefully selected date/time crate only for civil calendar conversion if needed
+
+17.2 Rules
+
+- Pin compatible versions in Cargo.toml/Cargo.lock at implementation kickoff.
+- Prefer Bevy core functionality before third-party Bevy plugins.
+- Start with Bevy's logging before adding a parallel logging stack.
+- Do not add a rigid-body physics engine.
+- Do not add networking/cloud SDKs for V1 core.
+- Do not add a heavy math ecosystem until the implementation demonstrates a concrete need.
+- Implement and test the modest Kepler solver locally.
+- UI toolkit choice shall remain isolated. Start with Bevy UI; if prototype acceptance for collapsible controls and precise sliders fails, adopt one maintained Bevy-compatible immediate-mode GUI plugin without changing astronomy/simulation APIs.
+
+======================================================================
+18. BASELINE PROJECT STRUCTURE
+======================================================================
+
+The following is the intended logical placement. Do not create empty files solely to match this tree; create/split them as implementation complexity requires.
+
+solar-system-simulator/
+|-- Cargo.toml
+|-- Cargo.lock
+|-- README.md
+|-- LICENSE
+|-- src/
+|   |-- main.rs
+|   |-- app.rs
+|   |-- prelude.rs
+|   |-- core/
+|   |   |-- plugin.rs
+|   |   |-- app_state.rs
+|   |   |-- events.rs
+|   |   |-- commands.rs
+|   |   |-- units.rs
+|   |   `-- identifiers.rs
+|   |-- astronomy/
+|   |   |-- math/              angles, vectors, matrices, interpolation
+|   |   |-- coordinates/       inertial, ecliptic, equatorial, body-fixed, local horizon
+|   |   |-- orbit/             elements, circular, elliptical, Kepler, anomaly, nodes
+|   |   |-- rotation/          axial, obliquity, sidereal, solar-day, tidal-lock, libration
+|   |   |-- illumination/      sunlight, terminator, illuminated fraction, shadows
+|   |   |-- eclipse/           solar, lunar, umbra, penumbra, alignment
+|   |   |-- time/              astronomical time, calendar, periods, epoch
+|   |   `-- model/             model trait, learning model, realistic model
+|   |-- bodies/
+|   |   |-- body.rs
+|   |   |-- hierarchy.rs
+|   |   |-- physical_properties.rs
+|   |   |-- orbital_properties.rs
+|   |   |-- rotational_properties.rs
+|   |   |-- visual_properties.rs
+|   |   |-- spawn.rs
+|   |   `-- registry.rs
+|   |-- simulation/
+|   |   |-- clock/             master clock, playback, stepping, synchronization
+|   |   |-- state/             simulation/body state and update
+|   |   |-- modes/             realistic, learning, experiment
+|   |   |-- controls/          motion/parameter override and reset
+|   |   `-- systems/           orbit, rotation, illumination, observer updates
+|   |-- rendering/
+|   |   |-- bodies/            sphere, Sun, planet, moon rendering
+|   |   |-- surfaces/          plain, featured, materials, textures
+|   |   |-- lighting/          Sun light, body lighting, shadows
+|   |   |-- scale/             true, educational, custom
+|   |   `-- trails/
+|   |-- overlays/
+|   |   |-- geographic/        equator, tropics, polar circles, grid, meridians
+|   |   |-- orbital/           paths, planes, nodes, apsides, arrows
+|   |   |-- rotational/        axes, tilt arcs, arrows, markers
+|   |   |-- illumination/      rays, terminator, umbra, penumbra
+|   |   `-- labels/            bodies, orbits, months, seasons, nodes
+|   |-- camera/
+|   |   |-- controller.rs
+|   |   |-- input.rs
+|   |   |-- transition.rs
+|   |   |-- target.rs
+|   |   |-- follow.rs
+|   |   |-- frames/            inertial, Sun-, Earth-, Moon-centred
+|   |   `-- presets/           top, side, oblique, free
+|   |-- observer/
+|   |   |-- location.rs
+|   |   |-- coordinates.rs
+|   |   |-- horizon.rs
+|   |   |-- local_vertical.rs
+|   |   |-- compass.rs
+|   |   |-- local_meridian.rs
+|   |   |-- sky_camera.rs
+|   |   `-- tracking.rs
+|   |-- learning/
+|   |   |-- scenario.rs
+|   |   |-- catalog.rs
+|   |   |-- loader.rs
+|   |   |-- controller.rs
+|   |   |-- steps.rs
+|   |   |-- explanations.rs
+|   |   `-- scenario_state.rs
+|   |-- experiment/
+|   |   |-- state.rs
+|   |   |-- modifications.rs
+|   |   |-- validation.rs
+|   |   |-- indicators.rs
+|   |   `-- restore_actual.rs
+|   |-- ui/
+|   |   |-- theme.rs
+|   |   |-- visibility.rs
+|   |   |-- menu/              root, collapsible groups, sections
+|   |   |-- time/              Year, Day, playback, speed, stepping
+|   |   |-- panels/            information, camera, overlays, observer, experiment, learning
+|   |   `-- widgets/           slider, toggle, selector, value display
+|   |-- information/           Earth, Moon, Sun, periods, phase, formatting
+|   |-- config/                loader, validation, defaults, schema
+|   `-- persistence/           save, load, schema, migration, presets
+|-- assets/
+|   |-- textures/{sun,earth,moon}/
+|   |-- fonts/
+|   |-- icons/
+|   |-- scenarios/
+|   `-- presets/
+|-- data/
+|   |-- bodies/{sun,earth,moon}.toml
+|   |-- astronomical/
+|   |-- reference_frames/
+|   |-- authorities/
+|   `-- schemas/
+|-- tests/
+|   |-- astronomy/
+|   |-- simulation/
+|   |-- observer/
+|   `-- persistence/
+|-- tools/
+|   |-- validate_data/
+|   |-- validate_scenarios/
+|   `-- asset_check/
+|-- packaging/{macos,windows}/
+`-- docs/{architecture,astronomy,learning_scenarios,development,decisions,validation}/
+
+Recommended major Bevy plugins:
+
+- CorePlugin
+- BodiesPlugin
+- SimulationPlugin
+- RenderingPlugin
+- OverlayPlugin
+- CameraPlugin
+- ObserverPlugin
+- LearningPlugin
+- ExperimentPlugin
+- InformationPlugin
+- UiPlugin
+
+======================================================================
+19. VALIDATION AND ACCEPTANCE
+======================================================================
+
+19.1 Required layers
+
+1. Mathematical unit tests.
+2. Astronomical relationship tests.
+3. Integrated simulation-state tests.
+4. Visual/learning acceptance tests.
+
+19.2 Mandatory automated tests
+
+- Degree/radian conversion and angle wrapping.
+- Coordinate-transform round trips.
+- Circular-orbit quarter-cycle positions.
+- Kepler solver and eccentric/true anomaly.
+- f64 deterministic time evaluation.
+- Forward then reverse returns to same state within tolerance.
+- One sidereal Earth rotation restores inertial orientation.
+- Solar alignment requires further rotation due to Earth orbit.
+- Ideal lunar 1:1 tidal lock at multiple orbital positions.
+- Disabling Moon rotation breaks same-face behavior.
+- One lunar sidereal orbit does not automatically restore phase.
+- New, quarter and full Moon geometry.
+- Equinox/solstice controlled geometry.
+- Zero versus actual Earth tilt.
+- Zero versus actual lunar inclination.
+- Solar and lunar eclipse alignment/shadow intersection.
+- Observer local basis.
+- Sun/Moon altitude and azimuth in controlled cases.
+- True/Educational/Custom scale isolation.
+- Reference-frame invariance.
+- Year/Day slider/master-clock synchronization.
+- Save/load reproducibility.
+- Atomic rejection of corrupt save state.
+
+19.3 Derived geometry
+
+Tropics and polar circles shall derive from configured obliquity or follow Experiment Mode changes where mathematically applicable, rather than remain misleading unrelated paint.
+
+19.4 Defect rule
+
+A confirmed astronomical defect shall receive a failing regression test before or with the correction whenever practical.
+
+19.5 Visual acceptance record
+
+Each learning scenario shall have a test record containing setup, action, expected visual outcome and pass/fail evidence.
+
+======================================================================
+20. INCREMENTAL DEVELOPMENT STAGES
+======================================================================
+
+Each stage status shall be one of:
+
+PLANNED | IN DEVELOPMENT | READY FOR CHECK | CORRECTION REQUIRED | CONFIRMED | DEFERRED
+
+A stage becomes CONFIRMED only after implementation, automatic tests, visual checks, correction and recorded limitations.
+
+PHASE 0 - ENGINEERING FOUNDATION
+
+0.1 Project foundation
+- Create Rust/Bevy project, readme, versioning and build profiles.
+- Pass: blank resizable Bevy window launches and exits cleanly.
+- Checkpoint: v0.0.1-project-foundation.
+
+0.2 Plugin/module skeleton
+- Register major plugins and dependency order.
+- Keep main.rs small.
+- Confirm astronomy does not depend on UI.
+
+0.3 Configuration/diagnostics foundation
+- Serde, TOML, JSON, typed errors, logging, schema versioning and validators.
+- Test valid/malformed/missing/duplicate/negative data.
+- Checkpoint: v0.0.2-config-diagnostics.
+
+PHASE 1 - MATHEMATICAL AND ASTRONOMICAL CORE
+
+1.1 Units, angles and master time
+- SI units, conversions, J2000-relative time, calendar boundary, reverse and deterministic state.
+
+1.2 Coordinates/reference mathematics
+- Inertial, ecliptic, equatorial, body-fixed, parent-relative and local-horizon transforms.
+
+1.3 Body data/registry
+- Load generic Sun/Earth/Moon TOML data, validate hierarchy and provenance.
+
+1.4 Circular orbit model
+- Analytical Earth and Moon orbits and hierarchical positions.
+
+1.5 Rotation and axial orientation
+- Earth rotation/tilt, Moon rotation, ideal tidal lock and markers.
+- Checkpoint: v0.1.0-learning-model-core.
+
+PHASE 2 - FIRST WORKING 3-D VERTICAL SLICE
+
+2.1 Render Sun/Earth/Moon
+- Simple spheres, plain materials, lighting, educational mapping and labels.
+
+2.2 Basic camera
+- Orbit/pan/zoom/select/focus/follow/reset; test trackpad and mouse.
+
+2.3 Master-clock UI
+- Play/pause/reverse/speed/Year slider/Day slider and synchronization.
+- Checkpoint: v0.2.0-first-interactive-simulator.
+
+PHASE 3 - CORE LEARNING VALIDATION
+
+3.1 Markers/basic overlays
+- Axes, surface markers, meridians, body lines and direction arrows.
+
+3.2 L-05 Tidal Locking
+- Synchronous/no/custom rotation comparison.
+
+3.3 L-01 Day and Night
+- Illumination, terminator, observer marker and Day slider.
+
+3.4 L-02 Solar vs Sidereal Day
+- Inertial and Sun-relative alignment comparison.
+- Checkpoint: v0.3.0-core-earth-moon-learning.
+
+PHASE 4 - SURFACES AND OVERLAYS
+
+4.1 Plain/featured surfaces and fallback.
+4.2 Equator, Tropics, polar circles, grid and meridians.
+4.3 Ecliptic/equatorial/lunar planes, nodes, apsides and angle arcs.
+- Checkpoint: v0.4.0-surfaces-overlays.
+
+PHASE 5 - REALISTIC KEPLERIAN MODEL
+
+5.1 Kepler solver and automated convergence/continuity tests.
+5.2 Realistic Earth orbit with J2000 configuration.
+5.3 Realistic Moon orbit with eccentricity, inclination and nodes.
+- Checkpoint: v0.5.0-keplerian-realistic-model.
+
+PHASE 6 - ILLUMINATION AND MOON PHASES
+
+6.1 Sun-driven illumination, terminator and rays.
+6.2 L-06 Moon Phases.
+6.3 L-07 Sidereal vs Synodic Month.
+6.4 L-18 Phase vs Rotation.
+- Checkpoint: v0.6.0-illumination-moon-phases.
+
+PHASE 7 - OBSERVER SYSTEM
+
+7.1 Observer coordinates and local frame.
+7.2 Surface observer camera and tracking.
+7.3 Solar altitude/azimuth/path; L-15 and L-16.
+7.4 Lunar altitude/azimuth/path; L-17.
+- Checkpoint: v0.7.0-observer-system.
+
+PHASE 8 - ANNUAL MOTION AND SEASONS
+
+8.1 L-03 Earth Revolution and Year with month/calendar overlays.
+8.2 L-04 Axial Tilt and Seasons with equinox/solstice quick jumps.
+- Checkpoint: v0.8.0-seasons-annual-motion.
+
+PHASE 9 - ECLIPSES
+
+9.1 Shadow geometry, umbra and penumbra.
+9.2 L-08 Solar Eclipse.
+9.3 L-09 Lunar Eclipse.
+9.4 L-10 Why No Eclipse Every Month.
+- Checkpoint: v0.9.0-eclipse-learning-system.
+
+PHASE 10 - LUNAR LIBRATION
+
+10.1 Simplified longitude libration.
+10.2 Simplified latitude libration.
+10.3 L-14 Lunar Libration.
+- Checkpoint: v0.10.0-lunar-libration.
+
+PHASE 11 - REFERENCE FRAMES, SCALE AND SYSTEM BUILD
+
+11.1 Complete reference-frame camera set; L-12.
+11.2 True/Educational/Custom scale; L-11.
+11.3 L-13 Build the System.
+- Checkpoint: v0.11.0-reference-scale-learning.
+
+PHASE 12 - EXPERIMENT MODE
+
+12.1 Non-destructive override layer and actual/current/reset UI.
+12.2 Independent Earth/Moon rotation/revolution controls.
+12.3 Validate zero/exaggerated tilt, zero inclination and modified Moon rotation.
+- Checkpoint: v0.12.0-experiment-mode.
+
+PHASE 13 - COMPLETE UI AND INFORMATION
+
+13.1 All collapsible visualization-first menus.
+13.2 Contextual learner information panel.
+13.3 Distinct reset hierarchy.
+- Checkpoint: v0.13.0-complete-user-interface.
+
+PHASE 14 - PERSISTENCE AND PRESETS
+
+14.1 JSON save state.
+14.2 Atomic load/migration/validation.
+14.3 Built-in and user presets.
+- Checkpoint: v0.14.0-persistence-presets.
+
+PHASE 15 - PERFORMANCE AND CROSS-PLATFORM STABILIZATION
+
+15.1 Performance/Balanced/High profiles.
+15.2 Developer metrics and measured optimization.
+15.3 macOS/Windows functional parity checks.
+- Checkpoint: v0.15.0-cross-platform-candidate.
+
+PHASE 16 - PACKAGING
+
+16.1 macOS .app with bundled assets and offline operation.
+16.2 Windows native package with bundled assets and offline operation.
+16.3 Clean-machine verification without Rust/Cargo/source tree.
+- Checkpoint: v0.16.0-packaged-release-candidate.
+
+PHASE 17 - FINAL RELEASE
+
+17.1 Run complete automated regression suite.
+17.2 Execute acceptance record for all L-01 through L-18.
+17.3 Complete user/developer/architecture/provenance/validation/limitations documentation.
+17.4 Confirm macOS and Windows clean-machine packages.
+- Release: v1.0.0.
+
+======================================================================
+21. PERFORMANCE IMPLEMENTATION RULES
+======================================================================
+
+- Simulation state shall remain independent of FPS.
+- While scrubbing, preserve full model calculation and body position/orientation; temporarily reduce only expensive secondary rendering if needed.
+- Sample trails independently of frames.
+- Classify overlays as static/body-fixed versus dynamic; avoid unnecessary regeneration.
+- Support resizable and full-screen windows.
+- Viewport expands when menus collapse.
+- No gaming-class hardware requirement for Balanced profile.
+- Optimize measured bottlenecks, not guessed ones.
+
+======================================================================
+22. CROSS-PLATFORM AND PACKAGING ACCEPTANCE
+======================================================================
+
+Verify on macOS and Windows:
+
+- Launch without development tools.
+- Correct bundled asset resolution.
+- TOML configuration loading.
+- Learning scenario loading.
+- Keyboard, trackpad/mouse operation.
+- Window resizing and full screen.
+- Save/load paths.
+- Offline operation.
+- Logging/error messages.
+- Balanced-profile performance.
+- Functional and astronomical parity.
+
+For macOS, packaging may produce architecture-specific or universal output according to release needs. For Windows, use a supported Rust target/toolchain. These packaging differences shall not create separate simulator implementations.
+
+======================================================================
+23. CHANGE CONTROL
+======================================================================
+
+For each material change record:
+
+- Change ID.
+- Date.
+- Affected requirement/stage.
+- Reason.
+- Previous behavior.
+- New behavior.
+- Tests affected.
+- Saved-state/schema compatibility impact.
+- Status.
+
+Do not erase superseded decisions. Mark them SUPERSEDED and identify the replacement.
+
+When visual behavior is uncertain:
+
+1. Build the smallest reversible prototype.
+2. Compare alternatives against educational clarity and performance.
+3. Confirm one choice.
+4. Delete obsolete prototype paths before production release.
+
+======================================================================
+24. REQUIREMENT TRACEABILITY BASELINE
+======================================================================
+
+The developer shall maintain a traceability record linking each major requirement to:
+
+- Source requirement/decision.
+- Responsible module.
+- Development stage.
+- Automatic test ID, where applicable.
+- Visual acceptance test ID, where applicable.
+- Current implementation status.
+
+Minimum traceability examples:
+
+Tidal locking
+-> astronomy/rotation/tidal_lock
+-> Phase 1.5 and 3.2
+-> automated same-face tests
+-> L-05 acceptance record
+
+Moon phases
+-> astronomy/illumination + rendering/lighting
+-> Phase 6.2
+-> phase-angle/illuminated-fraction tests
+-> L-06 acceptance record
+
+Scale isolation
+-> rendering/scale
+-> Phase 11.2
+-> scale-isolation regression test
+-> L-11 acceptance record
+
+Observer Sun path
+-> observer + astronomy/coordinates
+-> Phase 7.3
+-> altitude/azimuth tests
+-> L-15/L-16 acceptance records
+
+Eclipses
+-> astronomy/eclipse + overlays/illumination
+-> Phase 9
+-> controlled alignment/intersection tests
+-> L-08/L-09/L-10 acceptance records
+
+======================================================================
+25. RELEASE DELIVERABLES
+======================================================================
+
+The final handover shall include:
+
+1. Complete Rust + Bevy source repository.
+2. Cargo.toml and locked Cargo.lock.
+3. All TOML astronomical data and provenance.
+4. All L-01 through L-18 scenario definitions.
+5. Bundled minimal assets, fonts and icons with appropriate rights.
+6. Automated tests and test instructions.
+7. Visual acceptance records.
+8. macOS native package.
+9. Windows native package.
+10. Example JSON saved simulations/presets.
+11. User guide.
+12. Installation/launch guide.
+13. Learn Mode guide.
+14. Explore Mode guide.
+15. Experiment Mode explanation and warning.
+16. Developer build and packaging guide.
+17. Architecture and module guide.
+18. Adding-a-new-body extension guide.
+19. Astronomical data-source/provenance record.
+20. Validation report.
+21. Known limitations and deferred V2 items.
+22. Decision/change register.
+23. Requirement traceability matrix.
+
+======================================================================
+26. FINAL V1 ACCEPTANCE CONDITIONS
+======================================================================
+
+Version 1.0 shall be accepted only when all of the following are true:
+
+- Native macOS package passes clean-machine testing.
+- Native Windows package passes clean-machine testing.
+- Core operation is fully offline.
+- No development tools are required by the user.
+- Startup is deterministic and paused.
+- Year and Day sliders remain synchronized to one master clock.
+- Learning and Realistic models use a common state interface.
+- Learning circular and Realistic Keplerian models pass regression tests.
+- Solar/sidereal-day behavior emerges from underlying motion.
+- Sidereal/synodic lunar behavior emerges from underlying motion.
+- Moon phases are geometrically illuminated.
+- Tidal locking and libration demonstrations are correct for their declared models.
+- Seasons, tropics and polar circles respond coherently to axial tilt.
+- Observer Sun/Moon coordinates and paths pass controlled tests.
+- Eclipse lessons use computed geometry and shadows.
+- Reference-frame and scale changes do not mutate astronomical state.
+- Experiment overrides are non-destructive and resettable.
+- All controls are collapsible and visualization space is maximized.
+- Save/load is versioned, validated and atomic.
+- All L-01 through L-18 scenarios pass individual acceptance records.
+- Balanced rendering profile meets acceptable interaction performance on representative standard macOS and Windows hardware.
+- Scientific values are traceable to source metadata.
+- No known critical astronomical or packaging defects remain.
+- Known limitations are documented.
+
+======================================================================
+27. LOCKED DECISION SUMMARY
+======================================================================
+
+The principal locked decisions are:
+
+- Rust + Bevy native implementation.
+- One main codebase for macOS and Windows.
+- Offline-first native packages.
+- 3-D visualization.
+- Model/physics separated from visualization.
+- Learning circular model plus Realistic Keplerian model.
+- Future N-body capability, not V1.
+- f64 authoritative calculations.
+- Single deterministic master simulation clock.
+- Synchronized Year and Day sliders with forward/reverse operation.
+- True, Educational and Custom display scale modes.
+- Sun-, Earth-, Moon-centred, inertial, preset, free and observer views.
+- Camera target, follow target and reference frame remain distinct.
+- Plain and minimally featured illuminated surfaces.
+- All major geographic/orbital/illumination overlays switchable.
+- Surface observer at selectable latitude/longitude.
+- Learn, Explore and Experiment modes.
+- Eighteen guided learning scenarios.
+- TOML authored configuration and JSON user save state.
+- Source/provenance metadata for authoritative data.
+- Incremental stage-gate development with confirmed checkpoints.
+- Automated regression plus visual acceptance testing.
+- Collapsible visualization-first UI.
+- No mandatory network, account or telemetry.
+
+======================================================================
+28. DEVELOPER EXECUTION INSTRUCTION
+======================================================================
+
+Begin with Phase 0 Stage 0.1 and proceed in the specified order. Do not start a later major phase until the preceding checkpoint is confirmed, except for isolated prototypes that are explicitly discarded or incorporated after review.
+
+If a low-level implementation choice is not explicitly prescribed:
+
+1. Preserve the architectural boundaries.
+2. Choose the simplest maintainable Rust/Bevy solution.
+3. Preserve cross-platform behavior.
+4. Add or update tests.
+5. Record the decision.
+6. Proceed without expanding V1 scope.
+
+END OF MASTER SPECIFICATION

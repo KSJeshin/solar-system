@@ -1,0 +1,103 @@
+schema_version = 1
+
+[body]
+name = "earth"
+parent = "sun"
+description = "Third planet from the Sun"
+
+[physical.mean_radius]
+value = 6_371_000.0
+unit = "m"
+description = "Volumetric mean radius"
+source = "NASA GSFC Earth Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html"
+
+[physical.mass]
+value = 5.9722e24
+unit = "kg"
+description = "Total mass"
+source = "NASA GSFC Earth Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html"
+
+[orbital.semi_major_axis_m]
+value = 1.495_978_707e11
+unit = "m"
+description = "Mean semi-major axis (1 AU) — IAU 2012 Resolution B2"
+source = "IAU 2012 Resolution B2"
+source_id = "https://www.iau.org/static/resolutions/IAU2012_English.pdf"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[orbital.eccentricity]
+value = 0.016_708_6
+unit = "dimensionless"
+description = "Orbital eccentricity at J2000.0"
+source = "NASA GSFC Earth Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html"
+epoch = "J2000.0"
+
+[orbital.period_sidereal_s]
+value = 31_558_149.7635456
+unit = "s"
+description = "Sidereal orbital period (365.25636 days)"
+source = "NASA GSFC Earth Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html"
+
+[orbital.inclination_deg]
+value = 0.0
+unit = "deg"
+description = "Inclination to ecliptic plane (reference plane, by definition)"
+source = "Definition"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[orbital.mean_longitude_deg]
+value = 100.464_571_66
+unit = "deg"
+description = "Mean longitude at J2000.0"
+source = "Standish (1992) approximate orbital elements"
+source_id = "Standish 1992, A&A, 233, 252"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[orbital.longitude_ascending_node_deg]
+value = 0.0
+unit = "deg"
+description = "Longitude of ascending node (zero by definition for ecliptic reference orbit)"
+source = "Definition"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[orbital.argument_of_periapsis_deg]
+value = 102.937_348_1
+unit = "deg"
+description = "Argument of periapsis (longitude of perihelion minus ascending node)"
+source = "Standish (1992) approximate orbital elements"
+source_id = "Standish 1992, A&A, 233, 252"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[rotational.obliquity_deg]
+value = 23.439_291_1
+unit = "deg"
+description = "Axial tilt relative to ecliptic plane at J2000.0"
+source = "IAU WGCCRE 2015"
+source_id = "Archinal et al. 2018, CeMDA, 130, 22"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[rotational.period_sidereal_s]
+value = 86_164.0905
+unit = "s"
+description = "Sidereal rotation period (23 h 56 min 4.09 s)"
+source = "NASA GSFC Earth Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html"
+
+[rotational.initial_prime_meridian_deg]
+value = 280.46
+unit = "deg"
+description = "Greenwich Mean Sidereal Time angle at J2000.0 (prime meridian angle from vernal equinox)"
+source = "IAU SOFA / USNO Circular 179"
+source_id = "Kaplan 2005, USNO Circular 179"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"

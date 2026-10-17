@@ -1,0 +1,578 @@
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use crate::rendering::bodies::LabelsVisible;
+use crate::rendering::orientation::{EquatorVisible, OrientationVisible, OrbitsVisible, RightPanelPx, RotationAxesVisible};
+use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN};
+use crate::simulation::SliderDragActive;
+use super::time::slider_fraction;
+
+// ── State ─────────────────────────────────────────────────────────────────────
+
+#[derive(Resource, Default)]
+pub struct ControlPanelCollapsed(pub bool);
+
+#[derive(Resource, Default, PartialEq, Clone, Copy)]
+pub enum ActiveControlTab {
+    #[default]
+    View,
+    Bodies,
+    Controls,
+}
+
+// ── Marker components ─────────────────────────────────────────────────────────
+
+#[derive(Component)]
+pub struct ControlPanelContent;
+
+#[derive(Component)]
+pub struct ControlPanelToggle;
+
+#[derive(Component)]
+pub struct ControlPanelToggleText;
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum ControlTab {
+    View,
+    Bodies,
+    Controls,
+}
+
+#[derive(Component)]
+pub struct TabButton(pub ControlTab);
+
+#[derive(Component)]
+pub struct TabContent(pub ControlTab);
+
+#[derive(Component, Clone, Copy)]
+pub enum ToggleKind {
+    Labels,
+    Orientation,
+    Orbits,
+    RotAxes,
+    Equator,
+}
+
+#[derive(Component)]
+pub struct ToggleButtonText(pub ToggleKind);
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum BodySizeSlider {
+    Sun,
+    Earth,
+    Moon,
+}
+
+/// Tracks which body-size slider is currently being dragged.
+/// Using a dedicated resource keeps the drag alive even when the cursor
+/// wanders outside the 10 px-tall slider track.
+#[derive(Resource, Default)]
+pub struct DraggingBodySlider(pub Option<BodySizeSlider>);
+
+#[derive(Component)]
+pub struct BodySizeFill(pub BodySizeSlider);
+
+// ── Colors ─────────────────────────────────────────────────────────────────────
+
+fn bg_panel() -> Color        { Color::srgba(0.07, 0.07, 0.10, 0.92) }
+fn bg_tab_active() -> Color   { Color::srgb(0.24, 0.26, 0.40) }
+fn bg_tab_inactive() -> Color { Color::srgb(0.12, 0.12, 0.18) }
+fn bg_toggle_on() -> Color    { Color::srgb(0.40, 0.42, 0.56) }
+fn bg_toggle_off() -> Color   { Color::srgb(0.18, 0.18, 0.24) }
+fn bg_slider() -> Color       { Color::srgb(0.18, 0.18, 0.24) }
+fn bg_slider_fill() -> Color  { Color::srgb(0.30, 0.52, 0.80) }
+fn color_label() -> Color     { Color::srgb(0.65, 0.68, 0.82) }
+
+// ── Spawn ─────────────────────────────────────────────────────────────────────
+
+pub fn spawn_control_panel(mut commands: Commands) {
+    // Outer container: collapse toggle strip + panel content, side by side.
+    commands
+        // bottom: 90 keeps the right panel above the bottom time panel so
+        // Day-slider clicks are not intercepted by the right panel's hit area.
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(0.0),
+            top: Val::Px(0.0),
+            bottom: Val::Px(90.0),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Stretch,
+            ..default()
+        })
+        .with_children(|outer| {
+            // ── Collapse toggle strip (left edge) ─────────────────────────────
+            outer
+                .spawn((
+                    Button,
+                    Node {
+                        width: Val::Px(16.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.10, 0.10, 0.15, 0.92)),
+                    ControlPanelToggle,
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new("<"),
+                        TextFont { font_size: 10.0, ..default() },
+                        TextColor(Color::srgba(0.7, 0.7, 0.85, 0.9)),
+                        ControlPanelToggleText,
+                    ));
+                });
+
+            // ── Panel content (collapsible) ───────────────────────────────────
+            outer
+                .spawn((
+                    Node {
+                        // Row: tab column (left) + content area (right)
+                        flex_direction: FlexDirection::Row,
+                        width: Val::Px(240.0),
+                        ..default()
+                    },
+                    BackgroundColor(bg_panel()),
+                    ControlPanelContent,
+                ))
+                .with_children(|panel| {
+                    // ── Vertical tab column ───────────────────────────────────
+                    panel
+                        .spawn(Node {
+                            width: Val::Px(48.0),
+                            flex_direction: FlexDirection::Column,
+                            ..default()
+                        })
+                        .with_children(|tabs| {
+                            spawn_tab_button(tabs, ControlTab::View,    "View",  true);
+                            spawn_tab_button(tabs, ControlTab::Bodies,  "Body",  false);
+                            spawn_tab_button(tabs, ControlTab::Controls,"Keys",  false);
+                        });
+
+                    // ── Content area ──────────────────────────────────────────
+                    panel
+                        .spawn(Node {
+                            flex_grow: 1.0,
+                            flex_direction: FlexDirection::Column,
+                            ..default()
+                        })
+                        .with_children(|area| {
+                            // View tab
+                            area.spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    padding: UiRect::all(Val::Px(8.0)),
+                                    row_gap: Val::Px(8.0),
+                                    ..default()
+                                },
+                                TabContent(ControlTab::View),
+                            ))
+                            .with_children(|c| {
+                                spawn_toggle_row(c, "Labels",   ToggleKind::Labels,      true);
+                                spawn_toggle_row(c, "Orient.",  ToggleKind::Orientation, true);
+                                spawn_toggle_row(c, "Orbits",   ToggleKind::Orbits,      false);
+                                spawn_toggle_row(c, "Rot.Axes", ToggleKind::RotAxes,     true);
+                                spawn_toggle_row(c, "Equator",  ToggleKind::Equator,     false);
+                            });
+
+                            // Bodies tab (hidden initially)
+                            area.spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    padding: UiRect::all(Val::Px(8.0)),
+                                    row_gap: Val::Px(10.0),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                TabContent(ControlTab::Bodies),
+                            ))
+                            .with_children(|c| {
+                                c.spawn((
+                                    Text::new("Body Sizes  (0.2x - 2.0x)"),
+                                    TextFont { font_size: 10.0, ..default() },
+                                    TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+                                ));
+                                spawn_body_size_row(c, "Sun  ", BodySizeSlider::Sun,   1.0);
+                                spawn_body_size_row(c, "Earth", BodySizeSlider::Earth, 1.0);
+                                spawn_body_size_row(c, "Moon ", BodySizeSlider::Moon,  1.0);
+                            });
+
+                            // Controls tab (hidden initially)
+                            area.spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    padding: UiRect::all(Val::Px(8.0)),
+                                    row_gap: Val::Px(5.0),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                TabContent(ControlTab::Controls),
+                            ))
+                            .with_children(|c| {
+                                spawn_controls_ref(c);
+                            });
+                        });
+                });
+        });
+}
+
+fn spawn_tab_button(parent: &mut ChildBuilder, tab: ControlTab, label: &str, active: bool) {
+    parent
+        .spawn((
+            Button,
+            Node {
+                height: Val::Px(36.0),
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() }),
+            TabButton(tab),
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Text::new(label),
+                TextFont { font_size: 11.0, ..default() },
+                TextColor(Color::srgb(0.85, 0.88, 1.0)),
+            ));
+        });
+}
+
+fn spawn_toggle_row(parent: &mut ChildBuilder, label: &str, kind: ToggleKind, initial: bool) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceBetween,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Text::new(label),
+                TextFont { font_size: 12.0, ..default() },
+                TextColor(color_label()),
+            ));
+
+            row.spawn((
+                Button,
+                Node {
+                    width: Val::Px(40.0),
+                    height: Val::Px(20.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(if initial { bg_toggle_on() } else { bg_toggle_off() }),
+                kind,
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    Text::new(if initial { "ON" } else { "OFF" }),
+                    TextFont { font_size: 10.0, ..default() },
+                    TextColor(Color::srgb(0.88, 0.90, 1.0)),
+                    ToggleButtonText(kind),
+                ));
+            });
+        });
+}
+
+fn spawn_body_size_row(
+    parent: &mut ChildBuilder,
+    label: &str,
+    slider: BodySizeSlider,
+    initial_mult: f32,
+) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn((
+                Text::new(label),
+                TextFont { font_size: 11.0, ..default() },
+                TextColor(color_label()),
+            ));
+
+            let initial_frac = ((initial_mult - BODY_SIZE_MIN) / (BODY_SIZE_MAX - BODY_SIZE_MIN))
+                .clamp(0.0, 1.0);
+            col.spawn((
+                Button,
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(10.0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(bg_slider()),
+                slider,
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    Node {
+                        width: Val::Percent(initial_frac * 100.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(bg_slider_fill()),
+                    BodySizeFill(slider),
+                ));
+            });
+        });
+}
+
+fn spawn_controls_ref(parent: &mut ChildBuilder) {
+    let head_color = Color::srgb(0.78, 0.82, 1.0);
+    let text_color = Color::srgb(0.58, 0.62, 0.76);
+
+    let rows: &[(&str, &str, bool)] = &[
+        ("Camera",        "",                   true),
+        ("Orbit",         "Left drag",          false),
+        ("Pan",           "Right drag",         false),
+        ("Pan (3-fngr)",  "Ctrl+drag",          false),
+        ("Zoom",          "Scroll",             false),
+        ("Reset",         "R",                  false),
+        ("Time",          "",                   true),
+        ("Play/Pause",    "|| button",          false),
+        ("Reverse",       "<< button",          false),
+        ("Speed",         "- / + buttons",      false),
+        ("Year/Day",      "Sliders",            false),
+    ];
+
+    for (key, val, is_header) in rows {
+        if *is_header {
+            parent.spawn((
+                Text::new(*key),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(head_color),
+            ));
+        } else {
+            parent
+                .spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        Text::new(*key),
+                        TextFont { font_size: 9.5, ..default() },
+                        TextColor(text_color),
+                    ));
+                    row.spawn((
+                        Text::new(*val),
+                        TextFont { font_size: 9.5, ..default() },
+                        TextColor(Color::srgb(0.72, 0.76, 0.90)),
+                    ));
+                });
+        }
+    }
+}
+
+// ── Systems ───────────────────────────────────────────────────────────────────
+
+pub fn control_panel_toggle(
+    mut buttons: Query<(&Interaction, &ControlPanelToggle), Changed<Interaction>>,
+    mut collapsed: ResMut<ControlPanelCollapsed>,
+) {
+    for (interaction, _) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            collapsed.0 = !collapsed.0;
+        }
+    }
+}
+
+pub fn update_control_panel_visibility(
+    collapsed: Res<ControlPanelCollapsed>,
+    mut content: Query<&mut Node, With<ControlPanelContent>>,
+    mut toggle_text: Query<&mut Text, With<ControlPanelToggleText>>,
+    mut right_panel_px: ResMut<RightPanelPx>,
+) {
+    if !collapsed.is_changed() {
+        return;
+    }
+    let display = if collapsed.0 { Display::None } else { Display::Flex };
+    for mut node in content.iter_mut() {
+        node.display = display;
+    }
+    if let Ok(mut text) = toggle_text.get_single_mut() {
+        // "<" = collapse (panel visible), ">" = expand (panel hidden)
+        *text = Text::new(if collapsed.0 { ">" } else { "<" });
+    }
+    // 16 px toggle strip only when collapsed; 240 content + 16 strip when open.
+    right_panel_px.0 = if collapsed.0 { 16.0 } else { 256.0 };
+}
+
+pub fn tab_button_system(
+    mut buttons: Query<(&Interaction, &TabButton), Changed<Interaction>>,
+    mut active: ResMut<ActiveControlTab>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            *active = match btn.0 {
+                ControlTab::View     => ActiveControlTab::View,
+                ControlTab::Bodies   => ActiveControlTab::Bodies,
+                ControlTab::Controls => ActiveControlTab::Controls,
+            };
+        }
+    }
+}
+
+pub fn update_tab_display(
+    active: Res<ActiveControlTab>,
+    mut tab_btns: Query<(&TabButton, &mut BackgroundColor)>,
+    mut tab_content: Query<(&TabContent, &mut Node)>,
+) {
+    if !active.is_changed() {
+        return;
+    }
+    for (btn, mut bg) in tab_btns.iter_mut() {
+        let is_active = match (btn.0, *active) {
+            (ControlTab::View,     ActiveControlTab::View)     => true,
+            (ControlTab::Bodies,   ActiveControlTab::Bodies)   => true,
+            (ControlTab::Controls, ActiveControlTab::Controls) => true,
+            _ => false,
+        };
+        *bg = BackgroundColor(if is_active { bg_tab_active() } else { bg_tab_inactive() });
+    }
+    for (content, mut node) in tab_content.iter_mut() {
+        let visible = match (content.0, *active) {
+            (ControlTab::View,     ActiveControlTab::View)     => true,
+            (ControlTab::Bodies,   ActiveControlTab::Bodies)   => true,
+            (ControlTab::Controls, ActiveControlTab::Controls) => true,
+            _ => false,
+        };
+        node.display = if visible { Display::Flex } else { Display::None };
+    }
+}
+
+pub fn toggle_button_system(
+    mut buttons: Query<(&Interaction, &ToggleKind), Changed<Interaction>>,
+    mut labels_visible: ResMut<LabelsVisible>,
+    mut orientation_visible: ResMut<OrientationVisible>,
+    mut orbits_visible: ResMut<OrbitsVisible>,
+    mut rot_axes_visible: ResMut<RotationAxesVisible>,
+    mut equator_visible: ResMut<EquatorVisible>,
+) {
+    for (interaction, kind) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            match kind {
+                ToggleKind::Labels      => labels_visible.0      = !labels_visible.0,
+                ToggleKind::Orientation => orientation_visible.0 = !orientation_visible.0,
+                ToggleKind::Orbits      => orbits_visible.0      = !orbits_visible.0,
+                ToggleKind::RotAxes     => rot_axes_visible.0    = !rot_axes_visible.0,
+                ToggleKind::Equator     => equator_visible.0     = !equator_visible.0,
+            }
+        }
+    }
+}
+
+pub fn update_toggle_buttons(
+    labels_visible: Res<LabelsVisible>,
+    orientation_visible: Res<OrientationVisible>,
+    orbits_visible: Res<OrbitsVisible>,
+    rot_axes_visible: Res<RotationAxesVisible>,
+    equator_visible: Res<EquatorVisible>,
+    mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
+    mut texts: Query<(&ToggleButtonText, &mut Text)>,
+) {
+    if !labels_visible.is_changed()
+        && !orientation_visible.is_changed()
+        && !orbits_visible.is_changed()
+        && !rot_axes_visible.is_changed()
+        && !equator_visible.is_changed()
+    {
+        return;
+    }
+    let labels_on   = labels_visible.0;
+    let orient_on   = orientation_visible.0;
+    let orbits_on   = orbits_visible.0;
+    let rotax_on    = rot_axes_visible.0;
+    let equator_on  = equator_visible.0;
+
+    for (kind, mut bg) in buttons.iter_mut() {
+        let on = match kind {
+            ToggleKind::Labels      => labels_on,
+            ToggleKind::Orientation => orient_on,
+            ToggleKind::Orbits      => orbits_on,
+            ToggleKind::RotAxes     => rotax_on,
+            ToggleKind::Equator     => equator_on,
+        };
+        *bg = BackgroundColor(if on { bg_toggle_on() } else { bg_toggle_off() });
+    }
+    for (tbt, mut text) in texts.iter_mut() {
+        let on = match tbt.0 {
+            ToggleKind::Labels      => labels_on,
+            ToggleKind::Orientation => orient_on,
+            ToggleKind::Orbits      => orbits_on,
+            ToggleKind::RotAxes     => rotax_on,
+            ToggleKind::Equator     => equator_on,
+        };
+        *text = Text::new(if on { "ON" } else { "OFF" });
+    }
+}
+
+pub fn body_size_slider_interaction(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    sliders: Query<(&Interaction, &BodySizeSlider, &ComputedNode, &GlobalTransform)>,
+    mut multipliers: ResMut<BodySizeMultipliers>,
+    mut dragging: ResMut<DraggingBodySlider>,
+    mut drag_active: ResMut<SliderDragActive>,
+) {
+    // Release: clear drag state and unfreeze time.
+    if !mouse.pressed(MouseButton::Left) {
+        dragging.0 = None;
+        drag_active.0 = false;
+        return;
+    }
+
+    let Ok(window) = windows.get_single() else { return };
+    let Some(cursor) = window.cursor_position() else { return };
+
+    // On initial press determine which slider (if any) was hit.
+    if mouse.just_pressed(MouseButton::Left) {
+        dragging.0 = None;
+        for (interaction, slider, _, _) in sliders.iter() {
+            if matches!(interaction, Interaction::Pressed) {
+                dragging.0 = Some(*slider);
+                break;
+            }
+        }
+    }
+
+    let Some(active) = dragging.0 else { return };
+    drag_active.0 = true;
+
+    // Apply cursor position to the active slider regardless of where the cursor is now.
+    for (_, slider, computed, gt) in sliders.iter() {
+        if *slider == active {
+            let fraction = slider_fraction(cursor, computed, gt);
+            let mult = (BODY_SIZE_MIN as f64 + fraction * (BODY_SIZE_MAX - BODY_SIZE_MIN) as f64) as f32;
+            match active {
+                BodySizeSlider::Sun   => multipliers.sun   = mult,
+                BodySizeSlider::Earth => multipliers.earth = mult,
+                BodySizeSlider::Moon  => multipliers.moon  = mult,
+            }
+            break;
+        }
+    }
+}
+
+pub fn update_body_size_ui(
+    multipliers: Res<BodySizeMultipliers>,
+    mut fills: Query<(&BodySizeFill, &mut Node)>,
+) {
+    if !multipliers.is_changed() {
+        return;
+    }
+    for (fill, mut node) in fills.iter_mut() {
+        let mult = match fill.0 {
+            BodySizeSlider::Sun   => multipliers.sun,
+            BodySizeSlider::Earth => multipliers.earth,
+            BodySizeSlider::Moon  => multipliers.moon,
+        };
+        let frac = ((mult - BODY_SIZE_MIN) / (BODY_SIZE_MAX - BODY_SIZE_MIN)).clamp(0.0, 1.0);
+        node.width = Val::Percent(frac * 100.0);
+    }
+}

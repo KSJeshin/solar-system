@@ -1,0 +1,102 @@
+schema_version = 1
+
+[body]
+name = "moon"
+parent = "earth"
+description = "Earth's natural satellite"
+
+[physical.mean_radius]
+value = 1_737_400.0
+unit = "m"
+description = "Volumetric mean radius"
+source = "NASA GSFC Moon Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html"
+
+[physical.mass]
+value = 7.342e22
+unit = "kg"
+description = "Total mass"
+source = "NASA GSFC Moon Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html"
+
+[orbital.semi_major_axis_m]
+value = 384_400_000.0
+unit = "m"
+description = "Mean semi-major axis from Earth centre"
+source = "NASA GSFC Moon Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[orbital.eccentricity]
+value = 0.054_9
+unit = "dimensionless"
+description = "Mean orbital eccentricity"
+source = "NASA GSFC Moon Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html"
+epoch = "J2000.0"
+
+[orbital.period_sidereal_s]
+value = 2_360_591.5
+unit = "s"
+description = "Sidereal orbital period (27.321661 days)"
+source = "NASA GSFC Moon Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html"
+
+[orbital.inclination_deg]
+value = 5.145
+unit = "deg"
+description = "Mean inclination of lunar orbit to ecliptic plane"
+source = "NASA GSFC Moon Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[orbital.mean_longitude_deg]
+value = 218.316_5
+unit = "deg"
+description = "Mean longitude at J2000.0"
+source = "Chapront (1991) ELP2000-82 approximate elements"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[orbital.longitude_ascending_node_deg]
+value = 125.044_5
+unit = "deg"
+description = "Longitude of ascending node at J2000.0 (decreasing, period ~18.6 years)"
+source = "Chapront (1991) ELP2000-82 approximate elements"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[orbital.argument_of_periapsis_deg]
+value = 318.309_5
+unit = "deg"
+description = "Argument of perigee at J2000.0"
+source = "Chapront (1991) ELP2000-82 approximate elements"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[rotational.obliquity_deg]
+value = 6.687
+unit = "deg"
+description = "Axial tilt relative to ecliptic plane (mean Earth convention)"
+source = "IAU WGCCRE 2015"
+source_id = "Archinal et al. 2018, CeMDA, 130, 22"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
+
+[rotational.period_sidereal_s]
+value = 2_360_591.5
+unit = "s"
+description = "Sidereal rotation period — equals orbital period (synchronous rotation / tidal locking)"
+source = "NASA GSFC Moon Fact Sheet"
+source_id = "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html"
+
+[rotational.initial_prime_meridian_deg]
+value = 38.3
+unit = "deg"
+description = "Prime meridian angle at J2000.0 (mean Earth-facing direction)"
+source = "IAU WGCCRE 2015"
+source_id = "Archinal et al. 2018, CeMDA, 130, 22"
+epoch = "J2000.0"
+reference_frame = "Ecliptic J2000.0"
