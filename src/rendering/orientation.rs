@@ -54,6 +54,28 @@ impl Default for ObserverLatDeg { fn default() -> Self { Self(0.0) } }
 pub struct ObserverLonDeg(pub f64);
 impl Default for ObserverLonDeg { fn default() -> Self { Self(0.0) } }
 
+// Phase 4.2 — geographic overlays
+#[derive(Resource)]
+pub struct TropicsLatLinesVisible(pub bool);
+impl Default for TropicsLatLinesVisible { fn default() -> Self { Self(false) } }
+
+#[derive(Resource)]
+pub struct GeoGridVisible(pub bool);
+impl Default for GeoGridVisible { fn default() -> Self { Self(false) } }
+
+// Phase 4.3 — orbital planes
+#[derive(Resource)]
+pub struct EclipticPlaneVisible(pub bool);
+impl Default for EclipticPlaneVisible { fn default() -> Self { Self(false) } }
+
+#[derive(Resource)]
+pub struct EarthEqPlaneVisible(pub bool);
+impl Default for EarthEqPlaneVisible { fn default() -> Self { Self(false) } }
+
+#[derive(Resource)]
+pub struct LunarNodesVisible(pub bool);
+impl Default for LunarNodesVisible { fn default() -> Self { Self(false) } }
+
 /// Width in logical pixels occupied by the right control panel.
 /// Updated by the UI panel toggle system so the orb stays in the top-right
 /// corner of the available 3-D viewport area.

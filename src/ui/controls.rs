@@ -1,9 +1,12 @@
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use crate::rendering::bodies::LabelsVisible;
+use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
 use crate::rendering::orientation::{
-    BodyLinesVisible, EquatorVisible, InertialRefVisible, ObserverVisible, OrientationVisible,
+    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
+    GeoGridVisible, InertialRefVisible, LunarNodesVisible, ObserverVisible, OrientationVisible,
     OrbitsVisible, RightPanelPx, RotationAxesVisible, SunRaysVisible, TerminatorVisible,
+    TropicsLatLinesVisible,
 };
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN};
 use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SliderDragActive};
@@ -46,6 +49,9 @@ pub struct TabButton(pub ControlTab);
 #[derive(Component)]
 pub struct TabContent(pub ControlTab);
 
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct SurfaceModeButton(pub SurfaceMode);
+
 #[derive(Component, Clone, Copy)]
 pub enum ToggleKind {
     Labels,
@@ -58,6 +64,11 @@ pub enum ToggleKind {
     InertialRef,
     SunRays,
     Observer,
+    TropicsLatLines,
+    GeoGrid,
+    EclipticPlane,
+    EarthEqPlane,
+    LunarNodes,
 }
 
 #[derive(Component)]
@@ -202,6 +213,11 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_toggle_row(c, "Sun Rays",   ToggleKind::SunRays,     false, "Show / hide sunlight ray lines");
                                 spawn_toggle_row(c, "Observer",   ToggleKind::Observer,    true,  "Show / hide surface observer marker");
                                 spawn_toggle_row(c, "Inert.Ref",  ToggleKind::InertialRef, false, "Show / hide inertial reference direction (vernal equinox — L-02)");
+                                spawn_toggle_row(c, "Tropics",    ToggleKind::TropicsLatLines, false, "Show / hide Tropics of Cancer & Capricorn + polar circles");
+                                spawn_toggle_row(c, "GeoGrid",    ToggleKind::GeoGrid,         false, "Show / hide latitude/longitude grid on Earth");
+                                spawn_toggle_row(c, "Ecliptic",   ToggleKind::EclipticPlane,   false, "Show / hide ecliptic plane (Earth's orbital plane)");
+                                spawn_toggle_row(c, "Eq.Plane",   ToggleKind::EarthEqPlane,    false, "Show / hide Earth equatorial plane");
+                                spawn_toggle_row(c, "LunNodes",   ToggleKind::LunarNodes,      false, "Show / hide lunar ascending/descending node line");
                             });
 
                             // Bodies tab (hidden initially)
@@ -216,6 +232,42 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 TabContent(ControlTab::Bodies),
                             ))
                             .with_children(|c| {
+                                c.spawn((
+                                    Text::new("Surface Mode"),
+                                    TextFont { font_size: 10.0, ..default() },
+                                    TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+                                ));
+                                c.spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    column_gap: Val::Px(4.0),
+                                    ..default()
+                                })
+                                .with_children(|row| {
+                                    for (label, smode, tip) in [
+                                        ("Plain",   SurfaceMode::Plain,    "Solid colour — best for day/night lessons"),
+                                        ("Featrd",  SurfaceMode::Featured, "Procedural continents/maria surface"),
+                                    ] {
+                                        row.spawn((
+                                            Button,
+                                            Node {
+                                                padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                                                justify_content: JustifyContent::Center,
+                                                align_items: AlignItems::Center,
+                                                ..default()
+                                            },
+                                            BackgroundColor(if smode == SurfaceMode::Featured { bg_tab_active() } else { bg_tab_inactive() }),
+                                            SurfaceModeButton(smode),
+                                            TooltipText(tip),
+                                        ))
+                                        .with_children(|b| {
+                                            b.spawn((
+                                                Text::new(label),
+                                                TextFont { font_size: 10.0, ..default() },
+                                                TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                                            ));
+                                        });
+                                    }
+                                });
                                 c.spawn((
                                     Text::new("Body Sizes  (0.2x - 2.0x)"),
                                     TextFont { font_size: 10.0, ..default() },
@@ -622,90 +674,137 @@ pub fn toggle_button_system(
     mut inertial_ref_visible: ResMut<InertialRefVisible>,
     mut sun_rays_visible: ResMut<SunRaysVisible>,
     mut observer_visible: ResMut<ObserverVisible>,
+    mut tropics_visible: ResMut<TropicsLatLinesVisible>,
+    mut geo_grid_visible: ResMut<GeoGridVisible>,
+    mut ecliptic_plane_visible: ResMut<EclipticPlaneVisible>,
+    mut earth_eq_plane_visible: ResMut<EarthEqPlaneVisible>,
+    mut lunar_nodes_visible: ResMut<LunarNodesVisible>,
 ) {
     for (interaction, kind) in buttons.iter_mut() {
         if *interaction == Interaction::Pressed {
             match kind {
-                ToggleKind::Labels      => labels_visible.0        = !labels_visible.0,
-                ToggleKind::Orientation => orientation_visible.0   = !orientation_visible.0,
-                ToggleKind::Orbits      => orbits_visible.0        = !orbits_visible.0,
-                ToggleKind::BodyLines   => body_lines_visible.0    = !body_lines_visible.0,
-                ToggleKind::RotAxes     => rot_axes_visible.0      = !rot_axes_visible.0,
-                ToggleKind::Equator     => equator_visible.0       = !equator_visible.0,
-                ToggleKind::Terminator  => terminator_visible.0    = !terminator_visible.0,
-                ToggleKind::InertialRef => inertial_ref_visible.0  = !inertial_ref_visible.0,
-                ToggleKind::SunRays     => sun_rays_visible.0      = !sun_rays_visible.0,
-                ToggleKind::Observer    => observer_visible.0      = !observer_visible.0,
+                ToggleKind::Labels          => labels_visible.0             = !labels_visible.0,
+                ToggleKind::Orientation     => orientation_visible.0        = !orientation_visible.0,
+                ToggleKind::Orbits          => orbits_visible.0             = !orbits_visible.0,
+                ToggleKind::BodyLines       => body_lines_visible.0         = !body_lines_visible.0,
+                ToggleKind::RotAxes         => rot_axes_visible.0           = !rot_axes_visible.0,
+                ToggleKind::Equator         => equator_visible.0            = !equator_visible.0,
+                ToggleKind::Terminator      => terminator_visible.0         = !terminator_visible.0,
+                ToggleKind::InertialRef     => inertial_ref_visible.0       = !inertial_ref_visible.0,
+                ToggleKind::SunRays         => sun_rays_visible.0           = !sun_rays_visible.0,
+                ToggleKind::Observer        => observer_visible.0           = !observer_visible.0,
+                ToggleKind::TropicsLatLines => tropics_visible.0            = !tropics_visible.0,
+                ToggleKind::GeoGrid         => geo_grid_visible.0           = !geo_grid_visible.0,
+                ToggleKind::EclipticPlane   => ecliptic_plane_visible.0     = !ecliptic_plane_visible.0,
+                ToggleKind::EarthEqPlane    => earth_eq_plane_visible.0     = !earth_eq_plane_visible.0,
+                ToggleKind::LunarNodes      => lunar_nodes_visible.0        = !lunar_nodes_visible.0,
             }
         }
     }
 }
 
+/// Bundle of the 10 original visibility resources for `update_toggle_buttons`.
+#[derive(SystemParam)]
+pub struct OrigVisibles<'w> {
+    pub labels:      Res<'w, LabelsVisible>,
+    pub orientation: Res<'w, OrientationVisible>,
+    pub orbits:      Res<'w, OrbitsVisible>,
+    pub body_lines:  Res<'w, BodyLinesVisible>,
+    pub rot_axes:    Res<'w, RotationAxesVisible>,
+    pub equator:     Res<'w, EquatorVisible>,
+    pub terminator:  Res<'w, TerminatorVisible>,
+    pub inertial:    Res<'w, InertialRefVisible>,
+    pub sun_rays:    Res<'w, SunRaysVisible>,
+    pub observer:    Res<'w, ObserverVisible>,
+}
+
+/// Bundle of the 5 new visibility resources added in Phase 4.
+#[derive(SystemParam)]
+pub struct Phase4Visibles<'w> {
+    pub tropics:   Res<'w, TropicsLatLinesVisible>,
+    pub geo_grid:  Res<'w, GeoGridVisible>,
+    pub ecliptic:  Res<'w, EclipticPlaneVisible>,
+    pub earth_eq:  Res<'w, EarthEqPlaneVisible>,
+    pub lun_nodes: Res<'w, LunarNodesVisible>,
+}
+
 pub fn update_toggle_buttons(
-    labels_visible: Res<LabelsVisible>,
-    orientation_visible: Res<OrientationVisible>,
-    orbits_visible: Res<OrbitsVisible>,
-    body_lines_visible: Res<BodyLinesVisible>,
-    rot_axes_visible: Res<RotationAxesVisible>,
-    equator_visible: Res<EquatorVisible>,
-    terminator_visible: Res<TerminatorVisible>,
-    inertial_ref_visible: Res<InertialRefVisible>,
-    sun_rays_visible: Res<SunRaysVisible>,
-    observer_visible: Res<ObserverVisible>,
+    orig: OrigVisibles,
+    p4: Phase4Visibles,
     mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
     mut texts: Query<(&ToggleButtonText, &mut Text)>,
 ) {
-    if !labels_visible.is_changed()
-        && !orientation_visible.is_changed()
-        && !orbits_visible.is_changed()
-        && !body_lines_visible.is_changed()
-        && !rot_axes_visible.is_changed()
-        && !equator_visible.is_changed()
-        && !terminator_visible.is_changed()
-        && !inertial_ref_visible.is_changed()
-        && !sun_rays_visible.is_changed()
-        && !observer_visible.is_changed()
+    if !orig.labels.is_changed()
+        && !orig.orientation.is_changed()
+        && !orig.orbits.is_changed()
+        && !orig.body_lines.is_changed()
+        && !orig.rot_axes.is_changed()
+        && !orig.equator.is_changed()
+        && !orig.terminator.is_changed()
+        && !orig.inertial.is_changed()
+        && !orig.sun_rays.is_changed()
+        && !orig.observer.is_changed()
+        && !p4.tropics.is_changed()
+        && !p4.geo_grid.is_changed()
+        && !p4.ecliptic.is_changed()
+        && !p4.earth_eq.is_changed()
+        && !p4.lun_nodes.is_changed()
     {
         return;
     }
-    let labels_on     = labels_visible.0;
-    let orient_on     = orientation_visible.0;
-    let orbits_on     = orbits_visible.0;
-    let body_lines_on = body_lines_visible.0;
-    let rotax_on      = rot_axes_visible.0;
-    let equator_on    = equator_visible.0;
-    let term_on       = terminator_visible.0;
-    let iref_on       = inertial_ref_visible.0;
-    let rays_on       = sun_rays_visible.0;
-    let obs_on        = observer_visible.0;
+    let labels_on     = orig.labels.0;
+    let orient_on     = orig.orientation.0;
+    let orbits_on     = orig.orbits.0;
+    let body_lines_on = orig.body_lines.0;
+    let rotax_on      = orig.rot_axes.0;
+    let equator_on    = orig.equator.0;
+    let term_on       = orig.terminator.0;
+    let iref_on       = orig.inertial.0;
+    let rays_on       = orig.sun_rays.0;
+    let obs_on        = orig.observer.0;
+    let tropics_on    = p4.tropics.0;
+    let geo_grid_on   = p4.geo_grid.0;
+    let ecliptic_on   = p4.ecliptic.0;
+    let earth_eq_on   = p4.earth_eq.0;
+    let lun_nodes_on  = p4.lun_nodes.0;
 
     for (kind, mut bg) in buttons.iter_mut() {
         let on = match kind {
-            ToggleKind::Labels      => labels_on,
-            ToggleKind::Orientation => orient_on,
-            ToggleKind::Orbits      => orbits_on,
-            ToggleKind::BodyLines   => body_lines_on,
-            ToggleKind::RotAxes     => rotax_on,
-            ToggleKind::Equator     => equator_on,
-            ToggleKind::Terminator  => term_on,
-            ToggleKind::InertialRef => iref_on,
-            ToggleKind::SunRays     => rays_on,
-            ToggleKind::Observer    => obs_on,
+            ToggleKind::Labels          => labels_on,
+            ToggleKind::Orientation     => orient_on,
+            ToggleKind::Orbits          => orbits_on,
+            ToggleKind::BodyLines       => body_lines_on,
+            ToggleKind::RotAxes         => rotax_on,
+            ToggleKind::Equator         => equator_on,
+            ToggleKind::Terminator      => term_on,
+            ToggleKind::InertialRef     => iref_on,
+            ToggleKind::SunRays         => rays_on,
+            ToggleKind::Observer        => obs_on,
+            ToggleKind::TropicsLatLines => tropics_on,
+            ToggleKind::GeoGrid         => geo_grid_on,
+            ToggleKind::EclipticPlane   => ecliptic_on,
+            ToggleKind::EarthEqPlane    => earth_eq_on,
+            ToggleKind::LunarNodes      => lun_nodes_on,
         };
         *bg = BackgroundColor(if on { bg_toggle_on() } else { bg_toggle_off() });
     }
     for (tbt, mut text) in texts.iter_mut() {
         let on = match tbt.0 {
-            ToggleKind::Labels      => labels_on,
-            ToggleKind::Orientation => orient_on,
-            ToggleKind::Orbits      => orbits_on,
-            ToggleKind::BodyLines   => body_lines_on,
-            ToggleKind::RotAxes     => rotax_on,
-            ToggleKind::Equator     => equator_on,
-            ToggleKind::Terminator  => term_on,
-            ToggleKind::InertialRef => iref_on,
-            ToggleKind::SunRays     => rays_on,
-            ToggleKind::Observer    => obs_on,
+            ToggleKind::Labels          => labels_on,
+            ToggleKind::Orientation     => orient_on,
+            ToggleKind::Orbits          => orbits_on,
+            ToggleKind::BodyLines       => body_lines_on,
+            ToggleKind::RotAxes         => rotax_on,
+            ToggleKind::Equator         => equator_on,
+            ToggleKind::Terminator      => term_on,
+            ToggleKind::InertialRef     => iref_on,
+            ToggleKind::SunRays         => rays_on,
+            ToggleKind::Observer        => obs_on,
+            ToggleKind::TropicsLatLines => tropics_on,
+            ToggleKind::GeoGrid         => geo_grid_on,
+            ToggleKind::EclipticPlane   => ecliptic_on,
+            ToggleKind::EarthEqPlane    => earth_eq_on,
+            ToggleKind::LunarNodes      => lun_nodes_on,
         };
         *text = Text::new(if on { "ON" } else { "OFF" });
     }
@@ -847,5 +946,26 @@ pub fn update_moon_rotation_ui(
     }
     for mut text in labels.iter_mut() {
         *text = Text::new(format!("{:.1} d", custom_period.0));
+    }
+}
+
+pub fn surface_mode_button_system(
+    mut buttons: Query<(&Interaction, &SurfaceModeButton), Changed<Interaction>>,
+    mut mode: ResMut<SurfaceMode>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            *mode = btn.0;
+        }
+    }
+}
+
+pub fn update_surface_mode_ui(
+    mode: Res<SurfaceMode>,
+    mut buttons: Query<(&SurfaceModeButton, &mut BackgroundColor)>,
+) {
+    if !mode.is_changed() { return; }
+    for (btn, mut bg) in buttons.iter_mut() {
+        *bg = BackgroundColor(if btn.0 == *mode { bg_tab_active() } else { bg_tab_inactive() });
     }
 }

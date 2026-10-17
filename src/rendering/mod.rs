@@ -6,17 +6,19 @@ pub mod orientation;
 pub mod overlays;
 pub mod scale;
 
-use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, update_labels, LabelsVisible};
+use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, sync_surface_mode, update_labels, LabelsVisible, SurfaceMode};
 use lighting::setup_lighting;
 use orientation::{
     configure_orientation_gizmos, draw_orientation_widget, spawn_orientation_labels,
-    BodyLinesVisible, EquatorVisible, InertialRefVisible, ObserverLatDeg, ObserverLonDeg,
+    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
+    GeoGridVisible, InertialRefVisible, LunarNodesVisible, ObserverLatDeg, ObserverLonDeg,
     ObserverVisible, OrientationBgGizmos, OrientationGizmos, OrientationVisible, OrbitsVisible,
-    RightPanelPx, RotationAxesVisible, SunRaysVisible, TerminatorVisible,
+    RightPanelPx, RotationAxesVisible, SunRaysVisible, TerminatorVisible, TropicsLatLinesVisible,
 };
 use overlays::{
-    draw_equators, draw_inertial_ref, draw_observer, draw_orbit_trails, draw_rotation_axes,
-    draw_sun_rays, draw_terminator,
+    draw_earth_eq_plane, draw_ecliptic_plane, draw_equators, draw_geo_grid, draw_inertial_ref,
+    draw_lunar_nodes, draw_observer, draw_orbit_trails, draw_rotation_axes, draw_sun_rays,
+    draw_terminator, draw_tropic_circles,
 };
 use scale::{BodySizeMultipliers, ScaleConfig};
 
@@ -29,6 +31,7 @@ impl Plugin for RenderingPlugin {
             .init_resource::<ScaleConfig>()
             .init_resource::<BodySizeMultipliers>()
             .init_resource::<LabelsVisible>()
+            .init_resource::<SurfaceMode>()
             .init_resource::<OrientationVisible>()
             .init_resource::<OrbitsVisible>()
             .init_resource::<RotationAxesVisible>()
@@ -41,6 +44,11 @@ impl Plugin for RenderingPlugin {
             .init_resource::<ObserverLatDeg>()
             .init_resource::<ObserverLonDeg>()
             .init_resource::<RightPanelPx>()
+            .init_resource::<TropicsLatLinesVisible>()
+            .init_resource::<GeoGridVisible>()
+            .init_resource::<EclipticPlaneVisible>()
+            .init_resource::<EarthEqPlaneVisible>()
+            .init_resource::<LunarNodesVisible>()
             .add_systems(
                 Startup,
                 (
@@ -51,7 +59,7 @@ impl Plugin for RenderingPlugin {
                     configure_orientation_gizmos,
                 ),
             )
-            .add_systems(Update, (sync_body_transforms, update_labels))
+            .add_systems(Update, (sync_body_transforms, update_labels, sync_surface_mode))
             .add_systems(
                 PostUpdate,
                 (
@@ -63,6 +71,11 @@ impl Plugin for RenderingPlugin {
                     draw_inertial_ref,
                     draw_sun_rays,
                     draw_observer,
+                    draw_tropic_circles,
+                    draw_geo_grid,
+                    draw_ecliptic_plane,
+                    draw_earth_eq_plane,
+                    draw_lunar_nodes,
                 ),
             );
     }

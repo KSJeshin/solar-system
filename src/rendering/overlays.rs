@@ -7,8 +7,10 @@ use crate::simulation::state::CurrentSimState;
 use super::bodies::BodyMarker;
 use super::scale::ScaleConfig;
 use super::orientation::{
-    BodyLinesVisible, EquatorVisible, InertialRefVisible, OrbitsVisible, RotationAxesVisible,
+    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
+    GeoGridVisible, InertialRefVisible, LunarNodesVisible, OrbitsVisible, RotationAxesVisible,
     SunRaysVisible, ObserverVisible, ObserverLatDeg, ObserverLonDeg, TerminatorVisible,
+    TropicsLatLinesVisible,
 };
 
 pub fn draw_orbit_trails(
@@ -236,6 +238,106 @@ pub fn draw_inertial_ref(
                 earth_pos - inertial_dir * (earth_r * 3.0), dim_color);
 }
 
+/// Tropic of Cancer, Tropic of Capricorn, Arctic Circle and Antarctic Circle on Earth.
+/// Circle latitudes derive dynamically from Earth's current axial tilt.
+pub fn draw_tropic_circles(
+    mut gizmos: Gizmos,
+    visible: Res<TropicsLatLinesVisible>,
+    bodies: Query<(&BodyMarker, &Transform)>,
+) {
+    if !visible.0 { return; }
+    let Some((_, earth)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
+    let pos   = earth.translation;
+    let north = earth.rotation * Vec3::Y;
+    let r     = earth.scale.x * 1.004;
+    let obliquity = north.angle_between(Vec3::Y);
+    let polar_lat = std::f32::consts::FRAC_PI_2 - obliquity;
+    draw_lat_circle(&mut gizmos, pos, north, r,  obliquity, Color::srgba(1.00, 0.82, 0.25, 0.55));
+    draw_lat_circle(&mut gizmos, pos, north, r, -obliquity, Color::srgba(1.00, 0.82, 0.25, 0.55));
+    draw_lat_circle(&mut gizmos, pos, north, r,  polar_lat, Color::srgba(0.48, 0.78, 1.00, 0.50));
+    draw_lat_circle(&mut gizmos, pos, north, r, -polar_lat, Color::srgba(0.48, 0.78, 1.00, 0.50));
+}
+
+/// Latitude parallels (every 30°) and longitude meridians (every 30°) on Earth.
+pub fn draw_geo_grid(
+    mut gizmos: Gizmos,
+    visible: Res<GeoGridVisible>,
+    bodies: Query<(&BodyMarker, &Transform)>,
+) {
+    if !visible.0 { return; }
+    let Some((_, earth)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
+    let pos   = earth.translation;
+    let north = earth.rotation * Vec3::Y;
+    let r     = earth.scale.x * 1.004;
+    let color = Color::srgba(0.70, 0.72, 0.88, 0.20);
+    for lat_deg in [-60_i32, -30, 30, 60] {
+        draw_lat_circle(&mut gizmos, pos, north, r, (lat_deg as f32).to_radians(), color);
+    }
+    for i in 0..12_u32 {
+        let lon = (i as f32 / 12.0) * TAU;
+        let lon_dir = earth.rotation * Vec3::new(lon.cos(), 0.0, lon.sin());
+        draw_half_meridian(&mut gizmos, pos, north, lon_dir, r, 36, color);
+    }
+}
+
+/// Large ring marking the ecliptic plane (Earth's orbital plane around the Sun).
+pub fn draw_ecliptic_plane(
+    mut gizmos: Gizmos,
+    visible: Res<EclipticPlaneVisible>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+) {
+    if !visible.0 { return; }
+    let state = &sim_state.0;
+    let sun_pos   = scale.ecliptic_to_bevy(state.sun.position_m);
+    let orbit_r   = ((state.earth.position_m - state.sun.position_m).length() * scale.display_per_m) as f32;
+    // Ecliptic plane normal = Bevy +Y (ecliptic Z → Bevy Y)
+    draw_ring(&mut gizmos, sun_pos, Vec3::Y, orbit_r, 72, Color::srgba(0.55, 0.62, 0.92, 0.32));
+}
+
+/// Ring in Earth's equatorial plane, extending outward to show the tilt relative to the ecliptic.
+pub fn draw_earth_eq_plane(
+    mut gizmos: Gizmos,
+    visible: Res<EarthEqPlaneVisible>,
+    bodies: Query<(&BodyMarker, &Transform)>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+) {
+    if !visible.0 { return; }
+    let state     = &sim_state.0;
+    let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
+    let Some((_, earth_transform)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
+    let north   = earth_transform.rotation * Vec3::Y;
+    let earth_r = earth_transform.scale.x;
+    draw_ring(&mut gizmos, earth_pos, north, earth_r * 4.5, 64, Color::srgba(0.28, 0.82, 0.52, 0.25));
+    draw_ring(&mut gizmos, earth_pos, north, earth_r * 1.004, 64, Color::srgba(0.28, 0.82, 0.52, 0.38));
+}
+
+/// Line of nodes: where the Moon's tilted orbit crosses the ecliptic plane.
+/// Orange = ascending node (Moon crosses north), purple = descending node.
+pub fn draw_lunar_nodes(
+    mut gizmos: Gizmos,
+    visible: Res<LunarNodesVisible>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+) {
+    if !visible.0 { return; }
+    let state     = &sim_state.0;
+    let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
+    let moon_dist = ((state.moon.position_m - state.earth.position_m).length()
+        * scale.display_per_m * scale.moon_distance_factor) as f32;
+    // Ascending node direction: ecliptic (cos Ω, sin Ω, 0) → Bevy (cos Ω, 0, -sin Ω)
+    let omega    = MOON_ASCENDING_NODE_J2000_RAD as f32;
+    let node_dir = Vec3::new(omega.cos(), 0.0, -omega.sin());
+    let len      = moon_dist * 1.25;
+    let asc_c    = Color::srgba(0.90, 0.58, 0.22, 0.72);
+    let desc_c   = Color::srgba(0.62, 0.45, 0.92, 0.72);
+    gizmos.line(earth_pos, earth_pos + node_dir * len, asc_c);
+    gizmos.line(earth_pos, earth_pos - node_dir * len, desc_c);
+    draw_ring(&mut gizmos, earth_pos + node_dir * len, node_dir, moon_dist * 0.05, 8, asc_c);
+    draw_ring(&mut gizmos, earth_pos - node_dir * len, node_dir, moon_dist * 0.05, 8, desc_c);
+}
+
 /// Day/night terminator ring on Earth and Moon.
 /// The terminator is the great circle perpendicular to the body→Sun vector.
 pub fn draw_terminator(
@@ -342,6 +444,25 @@ pub fn draw_observer(
     gizmos.line(surface - right * arm, surface + right * arm, yellow);
     gizmos.line(surface - up    * arm, surface + up    * arm, yellow);
     draw_ring(&mut gizmos, surface, world_dir, earth_r * 0.035, 12, yellow);
+}
+
+fn draw_lat_circle(gizmos: &mut Gizmos, center: Vec3, north: Vec3, body_r: f32, lat_rad: f32, color: Color) {
+    let circle_center = center + north * (body_r * lat_rad.sin());
+    let circle_r = (body_r * lat_rad.cos()).abs();
+    if circle_r < 0.001 { return; }
+    draw_ring(gizmos, circle_center, north, circle_r, 64, color);
+}
+
+fn draw_half_meridian(gizmos: &mut Gizmos, pos: Vec3, north: Vec3, lon_dir: Vec3, body_r: f32, segs: u32, color: Color) {
+    for i in 0..segs {
+        let t0 = i as f32 / segs as f32 * PI;
+        let t1 = (i + 1) as f32 / segs as f32 * PI;
+        gizmos.line(
+            pos + north * t0.cos() * body_r + lon_dir * t0.sin() * body_r,
+            pos + north * t1.cos() * body_r + lon_dir * t1.sin() * body_r,
+            color,
+        );
+    }
 }
 
 /// Ring (circle) perpendicular to `normal`, generic over gizmo config group.
