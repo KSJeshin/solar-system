@@ -16,6 +16,7 @@ use crate::rendering::orientation::{
 };
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN, CustomMoonDistFactor, DisplayScaleMode};
 use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
+use crate::learning::{spawn_learn_tab_content, ScenarioRegistry};
 use super::time::TooltipText;
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -31,6 +32,7 @@ pub enum ActiveControlTab {
     Controls,
     Info,
     Help,
+    Learn,
 }
 
 // ── Marker components ─────────────────────────────────────────────────────────
@@ -51,6 +53,7 @@ pub enum ControlTab {
     Controls,
     Info,
     Help,
+    Learn,
 }
 
 #[derive(Component)]
@@ -197,7 +200,7 @@ fn color_label() -> Color     { Color::srgb(0.65, 0.68, 0.82) }
 
 // ── Spawn ─────────────────────────────────────────────────────────────────────
 
-pub fn spawn_control_panel(mut commands: Commands) {
+pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistry>) {
     // Outer container: collapse toggle strip + panel content, side by side.
     commands
         // bottom: 90 keeps the right panel above the bottom time panel so
@@ -260,6 +263,7 @@ pub fn spawn_control_panel(mut commands: Commands) {
                             spawn_tab_button(tabs, ControlTab::Controls,"Keys",  false);
                             spawn_tab_button(tabs, ControlTab::Info,    "Info",  false);
                             spawn_tab_button(tabs, ControlTab::Help,    "Help",  false);
+                            spawn_tab_button(tabs, ControlTab::Learn,   "Learn", false);
                         });
 
                     // ── Content area ──────────────────────────────────────────
@@ -500,6 +504,21 @@ pub fn spawn_control_panel(mut commands: Commands) {
                             ))
                             .with_children(|c| {
                                 spawn_help_content(c);
+                            });
+
+                            // Learn tab (hidden initially)
+                            area.spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    padding: UiRect::all(Val::Px(8.0)),
+                                    row_gap: Val::Px(6.0),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                TabContent(ControlTab::Learn),
+                            ))
+                            .with_children(|c| {
+                                spawn_learn_tab_content(c, &registry);
                             });
                         });
                 });
@@ -1192,6 +1211,7 @@ pub fn tab_button_system(
                 ControlTab::Controls => ActiveControlTab::Controls,
                 ControlTab::Info     => ActiveControlTab::Info,
                 ControlTab::Help     => ActiveControlTab::Help,
+                ControlTab::Learn    => ActiveControlTab::Learn,
             };
         }
     }
@@ -1212,6 +1232,7 @@ pub fn update_tab_display(
             (ControlTab::Controls, ActiveControlTab::Controls) => true,
             (ControlTab::Info,     ActiveControlTab::Info)     => true,
             (ControlTab::Help,     ActiveControlTab::Help)     => true,
+            (ControlTab::Learn,    ActiveControlTab::Learn)    => true,
             _ => false,
         };
         *bg = BackgroundColor(if is_active { bg_tab_active() } else { bg_tab_inactive() });
@@ -1223,6 +1244,7 @@ pub fn update_tab_display(
             (ControlTab::Controls, ActiveControlTab::Controls) => true,
             (ControlTab::Info,     ActiveControlTab::Info)     => true,
             (ControlTab::Help,     ActiveControlTab::Help)     => true,
+            (ControlTab::Learn,    ActiveControlTab::Learn)    => true,
             _ => false,
         };
         node.display = if visible { Display::Flex } else { Display::None };
