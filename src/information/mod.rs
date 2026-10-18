@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use crate::astronomy::eclipse::{compute_eclipse, EclipseData};
 use crate::astronomy::illumination::{compute_moon_phase, MoonPhaseData};
 use crate::simulation::state::CurrentSimState;
 
@@ -20,6 +21,10 @@ impl Default for CurrentMoonPhase {
     }
 }
 
+/// Computed eclipse state updated each frame from `CurrentSimState`.
+#[derive(Resource, Default)]
+pub struct CurrentEclipseData(pub EclipseData);
+
 pub fn update_moon_phase_info(
     sim_state: Res<CurrentSimState>,
     mut moon_phase: ResMut<CurrentMoonPhase>,
@@ -28,11 +33,20 @@ pub fn update_moon_phase_info(
     moon_phase.0 = compute_moon_phase(s.sun.position_m, s.earth.position_m, s.moon.position_m);
 }
 
+pub fn update_eclipse_info(
+    sim_state: Res<CurrentSimState>,
+    mut eclipse: ResMut<CurrentEclipseData>,
+) {
+    let s = &sim_state.0;
+    eclipse.0 = compute_eclipse(s.sun.position_m, s.earth.position_m, s.moon.position_m);
+}
+
 pub struct InformationPlugin;
 
 impl Plugin for InformationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CurrentMoonPhase>()
-            .add_systems(Update, update_moon_phase_info);
+            .init_resource::<CurrentEclipseData>()
+            .add_systems(Update, (update_moon_phase_info, update_eclipse_info));
     }
 }

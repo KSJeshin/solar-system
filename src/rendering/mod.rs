@@ -10,18 +10,19 @@ use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, sync_surface_mode
 use lighting::setup_lighting;
 use orientation::{
     configure_orientation_gizmos, draw_orientation_widget, spawn_orientation_labels,
-    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
-    GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MonthLabelsVisible,
-    MoonPathVisible, ObserverLatDeg, ObserverLonDeg,
+    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EclipseShadowsVisible,
+    EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible,
+    MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg,
     ObserverVisible, OrientationBgGizmos, OrientationGizmos, OrientationVisible, OrbitsVisible,
     RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible, TerminatorVisible,
     TropicsLatLinesVisible,
 };
 use overlays::{
-    draw_body_paths, draw_earth_eq_plane, draw_ecliptic_plane, draw_equators, draw_geo_grid,
-    draw_horizon, draw_inertial_ref, draw_lunar_nodes, draw_observer, draw_orbit_trails,
-    draw_rotation_axes, draw_sun_rays, draw_terminator, draw_tropic_circles,
-    spawn_month_labels, update_month_labels,
+    draw_body_paths, draw_earth_eq_plane, draw_eclipse_shadows, draw_ecliptic_plane,
+    draw_equators, draw_geo_grid, draw_horizon, draw_inertial_ref, draw_lunar_nodes,
+    draw_observer, draw_orbit_trails, draw_rotation_axes, draw_sun_rays, draw_terminator,
+    draw_tropic_circles, spawn_month_labels, spawn_umbra_cones, update_month_labels,
+    update_umbra_cone_transforms,
 };
 use scale::{BodySizeMultipliers, ScaleConfig};
 
@@ -56,6 +57,7 @@ impl Plugin for RenderingPlugin {
             .init_resource::<SunPathVisible>()
             .init_resource::<MoonPathVisible>()
             .init_resource::<MonthLabelsVisible>()
+            .init_resource::<EclipseShadowsVisible>()
             .add_systems(
                 Startup,
                 (
@@ -65,9 +67,10 @@ impl Plugin for RenderingPlugin {
                     spawn_orientation_labels,
                     configure_orientation_gizmos,
                     spawn_month_labels,
+                    spawn_umbra_cones,
                 ),
             )
-            .add_systems(Update, (sync_body_transforms, update_labels, sync_surface_mode))
+            .add_systems(Update, (sync_body_transforms, update_labels, sync_surface_mode, update_umbra_cone_transforms))
             .add_systems(
                 PostUpdate,
                 (
@@ -86,6 +89,7 @@ impl Plugin for RenderingPlugin {
                     draw_lunar_nodes,
                     draw_horizon,
                     draw_body_paths,
+                    draw_eclipse_shadows,
                     update_month_labels,
                 ),
             );

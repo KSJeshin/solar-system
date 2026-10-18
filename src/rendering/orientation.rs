@@ -92,6 +92,10 @@ impl Default for MoonPathVisible { fn default() -> Self { Self(false) } }
 pub struct MonthLabelsVisible(pub bool);
 impl Default for MonthLabelsVisible { fn default() -> Self { Self(false) } }
 
+#[derive(Resource)]
+pub struct EclipseShadowsVisible(pub bool);
+impl Default for EclipseShadowsVisible { fn default() -> Self { Self(true) } }
+
 /// Month index 1..=12 for orbit label entities.
 #[derive(Component, Clone, Copy)]
 pub struct MonthLabel(pub u8);

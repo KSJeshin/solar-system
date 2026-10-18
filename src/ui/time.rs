@@ -1,8 +1,10 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use crate::astronomy::eclipse::compute_eclipse;
 use crate::astronomy::time::{calendar::sim_time_to_date, SimTime};
 use crate::astronomy::time::constants::{EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_SIDEREAL_YEAR_S};
 use crate::simulation::clock::MasterClock;
+use crate::simulation::state::ActiveModel;
 use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SliderDragActive};
 
 // ── State ────────────────────────────────────────────────────────────────────
@@ -91,6 +93,13 @@ impl SeasonKind {
             Self::WinterSolstice  => FRAC_PI_2,     // Earth at 90°, Sun at 270°
         }
     }
+}
+
+/// Identifies whether an eclipse quick-jump button targets solar or lunar eclipses.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub enum EclipseJumpKind {
+    Solar,
+    Lunar,
 }
 
 #[derive(Resource, Default)]
@@ -392,6 +401,11 @@ pub fn spawn_time_ui(mut commands: Commands) {
                                 "Jump to nearest Autumnal Equinox (~Sep 22) — Sun crosses equator southward");
                             spawn_season_button(row, SeasonKind::WinterSolstice,  "WS",
                                 "Jump to nearest Winter Solstice (~Dec 21) — Sun at maximum southern declination");
+                            divider(row);
+                            spawn_eclipse_button(row, EclipseJumpKind::Solar, "SE",
+                                "Jump to next Solar Eclipse — scans up to 1 year forward (L-08)");
+                            spawn_eclipse_button(row, EclipseJumpKind::Lunar, "LE",
+                                "Jump to next Lunar Eclipse — scans up to 1 year forward (L-09)");
                         });
                 });
         });
@@ -427,6 +441,35 @@ fn spawn_rot_body_button(
                 Text::new(label),
                 TextFont { font_size: 10.0, ..default() },
                 TextColor(Color::srgb(0.85, 0.88, 1.0)),
+            ));
+        });
+}
+
+fn spawn_eclipse_button(parent: &mut ChildBuilder, kind: EclipseJumpKind, label: &str, tooltip: &'static str) {
+    let (bg, fg) = match kind {
+        EclipseJumpKind::Solar => (Color::srgb(0.22, 0.16, 0.09), Color::srgb(0.95, 0.72, 0.35)),
+        EclipseJumpKind::Lunar => (Color::srgb(0.09, 0.13, 0.22), Color::srgb(0.55, 0.72, 0.98)),
+    };
+    parent
+        .spawn((
+            Button,
+            Node {
+                width: Val::Px(32.0),
+                height: Val::Px(20.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(bg),
+            kind,
+            TooltipText(tooltip),
+            HoverButton,
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Text::new(label),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(fg),
             ));
         });
 }
@@ -931,4 +974,39 @@ pub fn season_button_system(
         };
         clock.sim_time = SimTime::from_seconds(clock.sim_time.seconds + dt);
     }
+}
+
+/// Jump the simulation clock forward to the next solar or lunar eclipse.
+/// Scans in 6-hour steps for up to 100 days; lands at the first detection frame.
+pub fn eclipse_jump_button_system(
+    mut buttons: Query<(&Interaction, &EclipseJumpKind), Changed<Interaction>>,
+    active_model: Res<ActiveModel>,
+    mut clock: ResMut<MasterClock>,
+) {
+    for (interaction, kind) in buttons.iter_mut() {
+        if *interaction != Interaction::Pressed { continue; }
+        let want_solar = *kind == EclipseJumpKind::Solar;
+        if let Some(t) = find_next_eclipse(&*active_model.0, clock.sim_time.seconds, want_solar) {
+            clock.sim_time = SimTime::from_seconds(t);
+        }
+    }
+}
+
+fn find_next_eclipse(
+    model: &dyn crate::astronomy::model::body_state::AstronomyModel,
+    start_s: f64,
+    want_solar: bool,
+) -> Option<f64> {
+    const STEP: f64 = 6.0 * 3600.0; // 6-hour coarse scan
+    const MAX_STEPS: usize = 1500;   // ~375 days — covers any eclipse gap in realistic mode
+    for i in 1..=MAX_STEPS {
+        let t = start_s + i as f64 * STEP;
+        let s = model.evaluate(SimTime::from_seconds(t));
+        let ecl = compute_eclipse(s.sun.position_m, s.earth.position_m, s.moon.position_m);
+        let hit = if want_solar { ecl.kind.is_solar() } else { ecl.kind.is_lunar() };
+        if hit {
+            return Some(t);
+        }
+    }
+    None
 }

@@ -1,4 +1,5 @@
 pub mod coordinates;
+pub mod eclipse;
 pub mod illumination;
 pub mod math;
 pub mod model;

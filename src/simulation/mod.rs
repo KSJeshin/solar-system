@@ -24,6 +24,12 @@ pub enum SimModelKind {
     Realistic,
 }
 
+/// When true, apply simplified optical libration to the Moon in Realistic mode.
+/// Toggles between ideal tidal lock (false) and librating tidal lock (true) — used in L-14.
+#[derive(Resource)]
+pub struct LibrationEnabled(pub bool);
+impl Default for LibrationEnabled { fn default() -> Self { Self(true) } }
+
 #[derive(Resource)]
 pub struct MoonCustomPeriodDays(pub f64);
 impl Default for MoonCustomPeriodDays { fn default() -> Self { Self(27.32) } }
@@ -41,6 +47,7 @@ impl Plugin for SimulationPlugin {
             .init_resource::<MoonRotationMode>()
             .init_resource::<MoonCustomPeriodDays>()
             .init_resource::<SimModelKind>()
+            .init_resource::<LibrationEnabled>()
             .insert_resource(ActiveModel(Box::new(model)))
             .insert_resource(CurrentSimState(initial_state))
             .add_systems(
@@ -54,15 +61,18 @@ fn rebuild_model_on_mode_change(
     mode: Res<MoonRotationMode>,
     custom_period: Res<MoonCustomPeriodDays>,
     model_kind: Res<SimModelKind>,
+    libration: Res<LibrationEnabled>,
     mut active_model: ResMut<ActiveModel>,
 ) {
-    if !mode.is_changed() && !custom_period.is_changed() && !model_kind.is_changed() {
+    if !mode.is_changed() && !custom_period.is_changed()
+        && !model_kind.is_changed() && !libration.is_changed()
+    {
         return;
     }
 
     match *model_kind {
         SimModelKind::Realistic => {
-            active_model.0 = Box::new(RealisticModel);
+            active_model.0 = Box::new(RealisticModel::new(libration.0));
         }
         SimModelKind::Learning => {
             let mut params = LearningParams::default();

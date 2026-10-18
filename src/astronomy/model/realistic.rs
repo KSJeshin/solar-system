@@ -1,8 +1,8 @@
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 
 use crate::astronomy::{
     model::body_state::{AstronomyModel, BodyId, BodyState, SimulationState},
-    orbit::{keplerian_position, KeplerianElements},
+    orbit::{eccentric_to_true_anomaly, keplerian_position, solve_kepler, KeplerianElements},
     rotation::{earth_rotation_params, rotation_at, tidal_lock_orientation},
     time::{
         constants::{
@@ -51,11 +51,27 @@ fn orbital_pole_from_elements(elements: &KeplerianElements) -> DVec3 {
     DVec3::new(o.sin() * i.sin(), -o.cos() * i.sin(), i.cos())
 }
 
+/// Half-angle of Moon's equatorial plane inclination to its orbital plane (Cassini 3rd law).
+/// Source: ~6.688° — difference between orbital inclination to ecliptic (5.145°)
+/// and equatorial inclination to ecliptic (1.543°) in the opposing Cassini configuration.
+const MOON_EQUATOR_TO_ORBIT_RAD: f64 = 6.688 * std::f64::consts::PI / 180.0;
+
 /// Realistic Model: Keplerian (elliptical) orbits derived analytically from master time.
 ///
 /// Produces the same `SimulationState` struct as `LearningModel` so all cameras,
 /// overlays, and UI work without any separate implementation.
-pub struct RealisticModel;
+pub struct RealisticModel {
+    /// When true, apply simplified optical libration to the Moon's orientation.
+    pub libration: bool,
+}
+
+impl RealisticModel {
+    pub fn new(libration: bool) -> Self { Self { libration } }
+}
+
+impl Default for RealisticModel {
+    fn default() -> Self { Self { libration: true } }
+}
 
 impl AstronomyModel for RealisticModel {
     fn evaluate(&self, time: SimTime) -> SimulationState {
@@ -82,7 +98,36 @@ impl AstronomyModel for RealisticModel {
         let moon_pos = earth_pos + moon_pos_rel;
 
         let moon_pole = orbital_pole_from_elements(&moon_elements);
-        let moon_orientation = tidal_lock_orientation(moon_pos_rel, moon_pole);
+        let mut moon_orientation = tidal_lock_orientation(moon_pos_rel, moon_pole);
+
+        if self.libration {
+            use std::f64::consts::TAU;
+            let dt          = time.seconds - moon_elements.epoch.seconds;
+            let mean_motion = TAU / moon_elements.period_s;
+            let mean_anom   = moon_elements.mean_anomaly0_rad + mean_motion * dt;
+            let ecc_anom    = solve_kepler(mean_anom, moon_elements.eccentricity);
+            let true_anom   = eccentric_to_true_anomaly(ecc_anom, moon_elements.eccentricity);
+
+            // Longitude libration (equation of centre, 1st order): ±6.3° peak.
+            let delta_lon = 2.0 * moon_elements.eccentricity * mean_anom.sin();
+
+            // Latitude libration (equatorial tilt from orbital plane): ±6.7° peak.
+            let arg_lat   = moon_elements.arg_periapsis_rad + true_anom;
+            let delta_lat = MOON_EQUATOR_TO_ORBIT_RAD * arg_lat.sin();
+
+            // Longitude: rock east/west around orbital pole.
+            let lon_rot = DQuat::from_axis_angle(moon_pole, delta_lon);
+
+            // Latitude: rock north/south around the east direction.
+            let toward_earth = (-moon_pos_rel).normalize();
+            let east = moon_pole.cross(toward_earth);
+            if east.length_squared() > 0.01 {
+                let lat_rot = DQuat::from_axis_angle(east.normalize(), delta_lat);
+                moon_orientation = lat_rot * (lon_rot * moon_orientation);
+            } else {
+                moon_orientation = lon_rot * moon_orientation;
+            }
+        }
 
         let moon_state = BodyState {
             id: BodyId::Moon,

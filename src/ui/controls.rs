@@ -3,7 +3,8 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::time::constants::AU_M;
 use crate::camera::controller::{CameraMode, SurfaceLook};
-use crate::information::CurrentMoonPhase;
+use crate::information::{CurrentEclipseData, CurrentMoonPhase};
+use crate::rendering::orientation::EclipseShadowsVisible;
 use crate::observer::ObserverAltAz;
 use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
 use crate::rendering::orientation::{
@@ -14,7 +15,7 @@ use crate::rendering::orientation::{
     TerminatorVisible, TropicsLatLinesVisible,
 };
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN};
-use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
+use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
 use super::time::TooltipText;
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -80,6 +81,8 @@ pub enum ToggleKind {
     SunPath,
     MoonPath,
     MonthLabels,
+    EclipseShadows,
+    Libration,
 }
 
 #[derive(Component)]
@@ -134,6 +137,8 @@ pub enum InfoValue {
     SunAz,
     MoonAlt,
     MoonAz,
+    EclipseKindDisplay,
+    EclipseMagnitude,
 }
 
 /// Button to switch between Orbit and SurfaceObserver camera modes.
@@ -274,6 +279,7 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_toggle_row(c, "Sun Path",   ToggleKind::SunPath,         false, "Show / hide Sun sky-path arc (±12 h)");
                                 spawn_toggle_row(c, "Moon Path",  ToggleKind::MoonPath,        false, "Show / hide Moon sky-path arc (±12 h)");
                                 spawn_toggle_row(c, "Months",     ToggleKind::MonthLabels,     false, "Show / hide month labels around Earth's orbit (L-03)");
+                                spawn_toggle_row(c, "Eclip.Shd", ToggleKind::EclipseShadows,  true,  "Show / hide umbra and penumbra shadow cones (L-08/L-09)");
                             });
 
                             // Bodies tab (hidden initially)
@@ -378,6 +384,8 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 ));
                                 spawn_moon_mode_row(c);
                                 spawn_moon_period_row(c);
+                                spawn_toggle_row(c, "Libration", ToggleKind::Libration, true,
+                                    "Optical libration: rocking of Moon face due to elliptic orbit and equatorial tilt (L-14, Elliptic mode only)");
 
                                 // ── Camera Mode ──────────────────────────────
                                 c.spawn((
@@ -444,6 +452,9 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_info_section_header(c, "Moon (obs)");
                                 spawn_info_row(c, "Altitude", InfoValue::MoonAlt);
                                 spawn_info_row(c, "Azimuth",  InfoValue::MoonAz);
+                                spawn_info_section_header(c, "Eclipse");
+                                spawn_info_row(c, "Type",    InfoValue::EclipseKindDisplay);
+                                spawn_info_row(c, "Magnit.", InfoValue::EclipseMagnitude);
                             });
                         });
                 });
@@ -987,7 +998,9 @@ pub struct AllVisiblesMut<'w> {
     pub horizon:      ResMut<'w, HorizonVisible>,
     pub sun_path:     ResMut<'w, SunPathVisible>,
     pub moon_path:    ResMut<'w, MoonPathVisible>,
-    pub month_labels: ResMut<'w, MonthLabelsVisible>,
+    pub month_labels:    ResMut<'w, MonthLabelsVisible>,
+    pub eclipse_shadows: ResMut<'w, EclipseShadowsVisible>,
+    pub libration:       ResMut<'w, LibrationEnabled>,
 }
 
 pub fn toggle_button_system(
@@ -1016,6 +1029,8 @@ pub fn toggle_button_system(
                 ToggleKind::SunPath         => vis.sun_path.0        = !vis.sun_path.0,
                 ToggleKind::MoonPath        => vis.moon_path.0       = !vis.moon_path.0,
                 ToggleKind::MonthLabels     => vis.month_labels.0    = !vis.month_labels.0,
+                ToggleKind::EclipseShadows  => vis.eclipse_shadows.0 = !vis.eclipse_shadows.0,
+                ToggleKind::Libration       => vis.libration.0       = !vis.libration.0,
             }
         }
     }
@@ -1054,10 +1069,17 @@ pub struct Phase7Visibles<'w> {
     pub moon_path: Res<'w, MoonPathVisible>,
 }
 
-/// Bundle of the 1 visibility resource added in Phase 8.
+/// Bundle of the visibility resources added in Phase 8/9.
 #[derive(SystemParam)]
 pub struct Phase8Visibles<'w> {
-    pub month_labels: Res<'w, MonthLabelsVisible>,
+    pub month_labels:    Res<'w, MonthLabelsVisible>,
+    pub eclipse_shadows: Res<'w, EclipseShadowsVisible>,
+}
+
+/// Bundle of the model-parameter resources added in Phase 10.
+#[derive(SystemParam)]
+pub struct Phase10Params<'w> {
+    pub libration: Res<'w, LibrationEnabled>,
 }
 
 pub fn update_toggle_buttons(
@@ -1065,6 +1087,7 @@ pub fn update_toggle_buttons(
     p4: Phase4Visibles,
     p7: Phase7Visibles,
     p8: Phase8Visibles,
+    p10: Phase10Params,
     mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
     mut texts: Query<(&ToggleButtonText, &mut Text)>,
 ) {
@@ -1087,28 +1110,32 @@ pub fn update_toggle_buttons(
         && !p7.sun_path.is_changed()
         && !p7.moon_path.is_changed()
         && !p8.month_labels.is_changed()
+        && !p8.eclipse_shadows.is_changed()
+        && !p10.libration.is_changed()
     {
         return;
     }
-    let labels_on      = orig.labels.0;
-    let orient_on      = orig.orientation.0;
-    let orbits_on      = orig.orbits.0;
-    let body_lines_on  = orig.body_lines.0;
-    let rotax_on       = orig.rot_axes.0;
-    let equator_on     = orig.equator.0;
-    let term_on        = orig.terminator.0;
-    let iref_on        = orig.inertial.0;
-    let rays_on        = orig.sun_rays.0;
-    let obs_on         = orig.observer.0;
-    let tropics_on     = p4.tropics.0;
-    let geo_grid_on    = p4.geo_grid.0;
-    let ecliptic_on    = p4.ecliptic.0;
-    let earth_eq_on    = p4.earth_eq.0;
-    let lun_nodes_on   = p4.lun_nodes.0;
-    let horizon_on     = p7.horizon.0;
-    let sun_path_on    = p7.sun_path.0;
-    let moon_path_on   = p7.moon_path.0;
-    let month_labels_on = p8.month_labels.0;
+    let labels_on        = orig.labels.0;
+    let orient_on        = orig.orientation.0;
+    let orbits_on        = orig.orbits.0;
+    let body_lines_on    = orig.body_lines.0;
+    let rotax_on         = orig.rot_axes.0;
+    let equator_on       = orig.equator.0;
+    let term_on          = orig.terminator.0;
+    let iref_on          = orig.inertial.0;
+    let rays_on          = orig.sun_rays.0;
+    let obs_on           = orig.observer.0;
+    let tropics_on       = p4.tropics.0;
+    let geo_grid_on      = p4.geo_grid.0;
+    let ecliptic_on      = p4.ecliptic.0;
+    let earth_eq_on      = p4.earth_eq.0;
+    let lun_nodes_on     = p4.lun_nodes.0;
+    let horizon_on       = p7.horizon.0;
+    let sun_path_on      = p7.sun_path.0;
+    let moon_path_on     = p7.moon_path.0;
+    let month_labels_on   = p8.month_labels.0;
+    let eclipse_shadows_on = p8.eclipse_shadows.0;
+    let libration_on       = p10.libration.0;
 
     for (kind, mut bg) in buttons.iter_mut() {
         let on = match kind {
@@ -1131,6 +1158,8 @@ pub fn update_toggle_buttons(
             ToggleKind::SunPath         => sun_path_on,
             ToggleKind::MoonPath        => moon_path_on,
             ToggleKind::MonthLabels     => month_labels_on,
+            ToggleKind::EclipseShadows  => eclipse_shadows_on,
+            ToggleKind::Libration       => libration_on,
         };
         *bg = BackgroundColor(if on { bg_toggle_on() } else { bg_toggle_off() });
     }
@@ -1155,6 +1184,8 @@ pub fn update_toggle_buttons(
             ToggleKind::SunPath         => sun_path_on,
             ToggleKind::MoonPath        => moon_path_on,
             ToggleKind::MonthLabels     => month_labels_on,
+            ToggleKind::EclipseShadows  => eclipse_shadows_on,
+            ToggleKind::Libration       => libration_on,
         };
         *text = Text::new(if on { "ON" } else { "OFF" });
     }
@@ -1343,12 +1374,14 @@ pub fn update_model_kind_ui(
 
 pub fn update_info_display(
     moon_phase: Res<CurrentMoonPhase>,
+    eclipse: Res<CurrentEclipseData>,
     obs: Res<ObserverAltAz>,
     lat_deg: Res<ObserverLatDeg>,
     lon_deg: Res<ObserverLonDeg>,
     mut fields: Query<(&InfoValue, &mut Text)>,
 ) {
     let d = &moon_phase.0;
+    let e = &eclipse.0;
     for (kind, mut text) in fields.iter_mut() {
         *text = Text::new(match kind {
             InfoValue::PhaseName           => d.phase.name().to_string(),
@@ -1363,6 +1396,15 @@ pub fn update_info_display(
             InfoValue::SunAz               => format!("{:.1} deg", obs.sun_az_deg),
             InfoValue::MoonAlt             => format!("{:.1} deg", obs.moon_alt_deg),
             InfoValue::MoonAz              => format!("{:.1} deg", obs.moon_az_deg),
+            InfoValue::EclipseKindDisplay  => e.kind.name().to_string(),
+            InfoValue::EclipseMagnitude    => {
+                use crate::astronomy::eclipse::EclipseKind;
+                if e.kind == EclipseKind::None {
+                    "-".to_string()
+                } else {
+                    format!("{:.2}", e.magnitude)
+                }
+            }
         });
     }
 }

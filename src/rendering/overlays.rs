@@ -14,12 +14,13 @@ use crate::simulation::state::{ActiveModel, CurrentSimState};
 use super::bodies::BodyMarker;
 use super::scale::ScaleConfig;
 use super::orientation::{
-    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
-    GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MonthLabel,
-    MonthLabelsVisible, MoonPathVisible, OrbitsVisible, RotationAxesVisible, SunPathVisible,
-    SunRaysVisible, ObserverVisible, ObserverLatDeg, ObserverLonDeg, TerminatorVisible,
-    TropicsLatLinesVisible,
+    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EclipseShadowsVisible,
+    EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible,
+    MonthLabel, MonthLabelsVisible, MoonPathVisible, OrbitsVisible, RotationAxesVisible,
+    SunPathVisible, SunRaysVisible, ObserverVisible, ObserverLatDeg, ObserverLonDeg,
+    TerminatorVisible, TropicsLatLinesVisible,
 };
+use crate::information::CurrentEclipseData;
 
 pub fn draw_orbit_trails(
     mut gizmos: Gizmos,
@@ -649,6 +650,176 @@ pub fn draw_body_paths(
         let normal = (pt - frame.position).normalize();
         draw_ring(&mut gizmos, pt, normal, arc_r * 0.04, 12, Color::srgba(0.7, 0.8, 1.0, 0.95));
     }
+}
+
+// ── Eclipse shadow cones ──────────────────────────────────────────────────────
+
+/// Marks the two smooth umbra-cone mesh entities (one for Moon, one for Earth).
+#[derive(Component)]
+pub struct UmbraConeMesh {
+    pub is_moon: bool,
+}
+
+/// Spawn two persistent `Cone` mesh entities for the umbra shadows.
+/// Each cone gets its own material so alpha can be updated independently.
+pub fn spawn_umbra_cones(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let cone_mesh = meshes.add(Cone { radius: 1.0, height: 1.0 });
+    for is_moon in [true, false] {
+        let mat = materials.add(StandardMaterial {
+            base_color: Color::srgba(0.32, 0.32, 0.38, 0.07),
+            alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            unlit: true,
+            ..default()
+        });
+        commands.spawn((
+            Mesh3d(cone_mesh.clone()),
+            MeshMaterial3d(mat),
+            Transform::default(),
+            Visibility::Hidden,
+            UmbraConeMesh { is_moon },
+        ));
+    }
+}
+
+/// Reposition the smooth umbra-cone mesh entities each frame.
+/// Geometry is derived directly from the eclipse shadow-cone calculation, so the
+/// visual always matches the info panel classification without any binary stub logic.
+/// Cones are always shown (schematic at dim alpha); brighten when an eclipse is active.
+pub fn update_umbra_cone_transforms(
+    visible: Res<EclipseShadowsVisible>,
+    eclipse: Res<CurrentEclipseData>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut cones: Query<(&UmbraConeMesh, &mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>)>,
+) {
+    if !visible.0 {
+        for (_, _, mut vis, _) in cones.iter_mut() { *vis = Visibility::Hidden; }
+        return;
+    }
+    let s    = &sim_state.0;
+    let data = &eclipse.0;
+
+    let earth_b     = scale.ecliptic_to_bevy(s.earth.position_m);
+    let moon_offset = s.moon.position_m - s.earth.position_m;
+    let moon_b      = earth_b + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+
+    // Ecliptic unit-vector → Bevy: (x,y,z)_ecl → (x,z,-y)_bevy
+    let to_bevy_dir = |v: DVec3| -> Vec3 {
+        Vec3::new(v.x as f32, v.z as f32, -v.y as f32).normalize_or_zero()
+    };
+
+    let moon_shadow_dir  = to_bevy_dir(data.moon_shadow.axis);
+    let earth_shadow_dir = to_bevy_dir(data.earth_shadow.axis);
+
+    // Scale tip distances by moon_distance_factor so the cone geometry is consistent
+    // with the 40× rendered Moon-Earth distance.  At mean Moon distance the tip lands
+    // just short of Earth (Annular); at perigee it reaches past Earth (Total). ✓
+    let dp = scale.display_per_m as f32;
+    let mf = scale.moon_distance_factor as f32;
+    let moon_tip_d  = data.moon_shadow.umbra_tip_dist  as f32 * dp * mf;
+    let earth_tip_d = data.earth_shadow.umbra_tip_dist as f32 * dp * mf;
+
+    for (cone, mut transform, mut vis, mat_handle) in cones.iter_mut() {
+        let is_eclipse = if cone.is_moon { data.kind.is_solar() } else { data.kind.is_lunar() };
+
+        // Bright when an eclipse is active; dim schematic appearance otherwise.
+        if let Some(mat) = mats.get_mut(&mat_handle.0) {
+            let alpha = if is_eclipse { 0.65_f32 } else { 0.18 };
+            mat.base_color = Color::srgba(0.32, 0.32, 0.38, alpha);
+        }
+
+        let (base_pos, shadow_dir, tip_d, base_r) = if cone.is_moon {
+            (moon_b, moon_shadow_dir, moon_tip_d, scale.moon_radius)
+        } else {
+            (earth_b, earth_shadow_dir, earth_tip_d, scale.earth_radius)
+        };
+
+        if shadow_dir.length_squared() < 0.5 || tip_d < 1e-6 {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+
+        let tip_pos = base_pos + shadow_dir * tip_d;
+        let diff    = tip_pos - base_pos;
+        let length  = diff.length();
+        if length < 1e-6 { *vis = Visibility::Hidden; continue; }
+
+        // Cone mesh (MidPoint anchor): tip at local +Y/2, base at local −Y/2.
+        // Map +Y → (base→tip direction).
+        let dir      = diff / length;
+        let rotation = Quat::from_rotation_arc(Vec3::Y, dir);
+        *transform = Transform {
+            translation: (base_pos + tip_pos) * 0.5,
+            rotation,
+            scale: Vec3::new(base_r, length, base_r),
+        };
+        *vis = Visibility::Visible;
+    }
+}
+
+/// Draw penumbra-only line cones; umbra is rendered as smooth mesh by `update_umbra_cone_transforms`.
+pub fn draw_eclipse_shadows(
+    mut gizmos: Gizmos,
+    visible: Res<EclipseShadowsVisible>,
+    eclipse: Res<CurrentEclipseData>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+) {
+    if !visible.0 { return; }
+    let data = &eclipse.0;
+    let s    = &sim_state.0;
+
+    let sun_b       = scale.ecliptic_to_bevy(s.sun.position_m);
+    let earth_b     = scale.ecliptic_to_bevy(s.earth.position_m);
+    let moon_offset = s.moon.position_m - s.earth.position_m;
+    let moon_b      = earth_b + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+
+    let draw_penumbra = |gizmos: &mut Gizmos,
+                          origin: Vec3, tip: Vec3,
+                          r_origin: f32, r_tip: f32,
+                          segs: u32, color: Color| {
+        let axis = if (tip - origin).length_squared() > 1e-10 {
+            (tip - origin).normalize()
+        } else { return; };
+        let aux = if axis.dot(Vec3::X).abs() < 0.9 { Vec3::X } else { Vec3::Z };
+        let u = axis.cross(aux).normalize();
+        let v = axis.cross(u);
+        for i in 0..segs {
+            let t0 = i as f32 / segs as f32 * TAU;
+            let t1 = (i + 1) as f32 / segs as f32 * TAU;
+            let po0 = origin + (u * t0.cos() + v * t0.sin()) * r_origin;
+            let po1 = origin + (u * t1.cos() + v * t1.sin()) * r_origin;
+            let pt0 = tip    + (u * t0.cos() + v * t0.sin()) * r_tip;
+            let pt1 = tip    + (u * t1.cos() + v * t1.sin()) * r_tip;
+            gizmos.line(po0, po1, color);
+            gizmos.line(pt0, pt1, color);
+            if i % (segs / 4) == 0 { gizmos.line(po0, pt0, color); }
+        }
+    };
+
+    let moon_r  = scale.moon_radius;
+    let earth_r = scale.earth_radius;
+    let moon_to_earth_dist = (earth_b - moon_b).length();
+    let earth_to_moon_dist = (moon_b  - earth_b).length();
+    // Correct shadow directions: from Sun through the caster body, pointing away from Sun.
+    let moon_shadow_dir  = (moon_b  - sun_b).normalize();
+    let earth_shadow_dir = (earth_b - sun_b).normalize();
+    let moon_shadow_tip  = moon_b  + moon_shadow_dir  * moon_to_earth_dist  * 1.1;
+    let earth_shadow_tip = earth_b + earth_shadow_dir * earth_to_moon_dist * 1.3;
+
+    // Solar eclipse: penumbra (yellow/gold, widens away from Moon)
+    let sa = if data.kind.is_solar() { 0.50_f32 } else { 0.12 };
+    draw_penumbra(&mut gizmos, moon_b, moon_shadow_tip, moon_r, moon_r * 2.2, 16, Color::srgba(0.9, 0.75, 0.15, sa));
+
+    // Lunar eclipse: penumbra (blue, widens away from Earth)
+    let la = if data.kind.is_lunar() { 0.50_f32 } else { 0.12 };
+    draw_penumbra(&mut gizmos, earth_b, earth_shadow_tip, earth_r, earth_r * 1.8, 16, Color::srgba(0.25, 0.45, 0.95, la));
 }
 
 // ── Month orbit labels ────────────────────────────────────────────────────────

@@ -1,0 +1,365 @@
+use bevy::math::DVec3;
+use crate::astronomy::time::constants::{
+    EARTH_RADIUS_M, MOON_RADIUS_M, SUN_RADIUS_M,
+};
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EclipseKind {
+    None,
+    /// Moon is in Earth's penumbra only (visible darkening).
+    LunarPenumbral,
+    /// Moon partially enters Earth's umbra.
+    LunarPartial,
+    /// Moon fully inside Earth's umbra.
+    LunarTotal,
+    /// Observer is in Moon's penumbra (partial solar eclipse from some locations).
+    SolarPenumbral,
+    /// Some part of Earth's disc is covered (partial solar eclipse).
+    SolarPartial,
+    /// Moon's umbra tip reaches Earth (total solar at the tip, annular nearby).
+    SolarTotal,
+    /// Moon is farther than umbra tip — ring of Sun visible (annular solar eclipse).
+    SolarAnnular,
+}
+
+impl EclipseKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None            => "None",
+            Self::LunarPenumbral  => "Lunar Penumbral",
+            Self::LunarPartial    => "Lunar Partial",
+            Self::LunarTotal      => "Lunar Total",
+            Self::SolarPenumbral  => "Solar Penumbral",
+            Self::SolarPartial    => "Solar Partial",
+            Self::SolarTotal      => "Solar Total",
+            Self::SolarAnnular    => "Solar Annular",
+        }
+    }
+
+    pub fn is_solar(self) -> bool {
+        matches!(self, Self::SolarPenumbral | Self::SolarPartial | Self::SolarTotal | Self::SolarAnnular)
+    }
+
+    pub fn is_lunar(self) -> bool {
+        matches!(self, Self::LunarPenumbral | Self::LunarPartial | Self::LunarTotal)
+    }
+}
+
+/// Shadow cone geometry for a spherical body in sunlight.
+#[derive(Debug, Clone, Copy)]
+pub struct ShadowCone {
+    /// Tip of the umbra cone in ecliptic frame (m). Behind the caster, away from Sun.
+    pub umbra_tip:       DVec3,
+    /// Umbra half-angle (radians). Small: narrowing toward tip.
+    pub umbra_half_angle: f64,
+    /// Penumbra half-angle (radians). Large: widening away from caster.
+    pub penumbra_half_angle: f64,
+    /// Direction of the shadow axis (unit vector, from caster away from Sun).
+    pub axis: DVec3,
+    /// Distance from caster center to umbra tip (m).
+    pub umbra_tip_dist: f64,
+}
+
+/// Complete eclipse state for the current simulation time.
+#[derive(Debug, Clone)]
+pub struct EclipseData {
+    pub kind: EclipseKind,
+    /// Angular separation between Moon and Sun as seen from Earth (radians).
+    pub sun_moon_sep_rad: f64,
+    /// Angular radius of Sun as seen from Earth (radians).
+    pub sun_ang_radius_rad: f64,
+    /// Angular radius of Moon as seen from Earth (radians).
+    pub moon_ang_radius_rad: f64,
+    /// Eclipse magnitude: fraction of Sun's diameter covered (solar) or
+    /// fraction of Moon's diameter inside Earth's umbra (lunar). 0..=1+.
+    pub magnitude: f64,
+    /// Moon's shadow cone (for solar eclipse visualisation).
+    pub moon_shadow: ShadowCone,
+    /// Earth's shadow cone (for lunar eclipse visualisation).
+    pub earth_shadow: ShadowCone,
+}
+
+impl Default for EclipseData {
+    fn default() -> Self {
+        let dummy_cone = ShadowCone {
+            umbra_tip: DVec3::ZERO,
+            umbra_half_angle: 0.0,
+            penumbra_half_angle: 0.0,
+            axis: DVec3::X,
+            umbra_tip_dist: 0.0,
+        };
+        Self {
+            kind: EclipseKind::None,
+            sun_moon_sep_rad: 0.0,
+            sun_ang_radius_rad: 0.0,
+            moon_ang_radius_rad: 0.0,
+            magnitude: 0.0,
+            moon_shadow: dummy_cone,
+            earth_shadow: dummy_cone,
+        }
+    }
+}
+
+// ── Core computation ──────────────────────────────────────────────────────────
+
+/// Build the shadow cone cast by `caster` (radius `r_caster`) in light from `sun_pos`
+/// (radius `r_sun`). Origin is at `caster_pos`.
+pub fn shadow_cone(
+    sun_pos:     DVec3,
+    caster_pos:  DVec3,
+    r_sun:       f64,
+    r_caster:    f64,
+) -> ShadowCone {
+    let to_sun = sun_pos - caster_pos;
+    let d_sun  = to_sun.length();
+    let axis   = -(to_sun / d_sun); // points away from Sun
+
+    // Umbra tip distance from caster center
+    let umbra_tip_dist = r_caster * d_sun / (r_sun - r_caster);
+    let umbra_tip = caster_pos + axis * umbra_tip_dist;
+
+    let umbra_half_angle    = ((r_sun - r_caster) / d_sun).asin();
+    let penumbra_half_angle = ((r_sun + r_caster) / d_sun).asin();
+
+    ShadowCone { umbra_tip, umbra_half_angle, penumbra_half_angle, axis, umbra_tip_dist }
+}
+
+/// Returns true if point `p` is inside the umbra cone defined by `cone`
+/// (the region darkened by the caster, between caster and umbra tip).
+fn in_umbra(cone: &ShadowCone, caster_pos: DVec3, p: DVec3) -> bool {
+    let v = p - caster_pos;
+    let along = v.dot(cone.axis);
+    if along <= 0.0 || along >= cone.umbra_tip_dist { return false; }
+    let perp = (v - cone.axis * along).length();
+    // Umbra radius at distance `along` shrinks linearly from r_caster to 0
+    let r_at = (1.0 - along / cone.umbra_tip_dist)
+        * (cone.umbra_tip_dist * cone.umbra_half_angle.tan());
+    perp < r_at
+}
+
+/// Returns true if point `p` is inside the penumbra cone (partial shadow)
+/// but outside the umbra.
+fn in_penumbra(cone: &ShadowCone, caster_pos: DVec3, r_caster: f64, p: DVec3) -> bool {
+    let v = p - caster_pos;
+    let along = v.dot(cone.axis);
+    if along <= 0.0 { return false; }
+    let perp = (v - cone.axis * along).length();
+    // Penumbra outer radius at distance `along` grows from r_caster outward
+    let r_pen = r_caster + along * cone.penumbra_half_angle.tan();
+    perp < r_pen
+}
+
+/// Compute the full eclipse state from body positions (ecliptic frame, SI metres).
+pub fn compute_eclipse(
+    sun_pos:   DVec3,
+    earth_pos: DVec3,
+    moon_pos:  DVec3,
+) -> EclipseData {
+    let moon_shadow  = shadow_cone(sun_pos, moon_pos,  SUN_RADIUS_M,   MOON_RADIUS_M);
+    let earth_shadow = shadow_cone(sun_pos, earth_pos, SUN_RADIUS_M,   EARTH_RADIUS_M);
+
+    // Angular sizes from Earth
+    let earth_to_sun  = sun_pos  - earth_pos;
+    let earth_to_moon = moon_pos - earth_pos;
+    let d_sun  = earth_to_sun.length();
+    let d_moon = earth_to_moon.length();
+
+    let sun_ang  = (SUN_RADIUS_M  / d_sun).asin();
+    let moon_ang = (MOON_RADIUS_M / d_moon).asin();
+    let sep = earth_to_sun.normalize().dot(earth_to_moon.normalize()).clamp(-1.0, 1.0).acos();
+
+    // ── Solar eclipse check ───────────────────────────────────────────────────
+    // Moon must be between Earth and Sun: dot(earth→moon, earth→sun) > 0
+    let moon_between = earth_to_moon.dot(earth_to_sun) > 0.0
+        && d_moon < d_sun;
+
+    let solar_kind = if moon_between {
+        if sep < (sun_ang - moon_ang).abs() {
+            // Moon fully covers Sun or Sun fully covers Moon
+            if moon_ang >= sun_ang { EclipseKind::SolarTotal }
+            else                    { EclipseKind::SolarAnnular }
+        } else if sep < sun_ang + moon_ang {
+            EclipseKind::SolarPartial
+        } else if sep < sun_ang + moon_ang * 2.0 {
+            EclipseKind::SolarPenumbral
+        } else {
+            EclipseKind::None
+        }
+    } else {
+        EclipseKind::None
+    };
+
+    // ── Lunar eclipse check ───────────────────────────────────────────────────
+    // Moon must be on the far side of Earth from Sun: dot(earth→moon, earth→sun) < 0
+    let moon_far_side = earth_to_moon.dot(earth_to_sun) < 0.0;
+
+    let lunar_kind = if moon_far_side && solar_kind == EclipseKind::None {
+        // Check Moon centre against Earth's shadow cone
+        if in_umbra(&earth_shadow, earth_pos, moon_pos) {
+            // Full Moon disc inside umbra?
+            let moon_to_axis = {
+                let v = moon_pos - earth_pos;
+                let along = v.dot(earth_shadow.axis);
+                (v - earth_shadow.axis * along).length()
+            };
+            let r_umbra_at_moon = {
+                let along = (moon_pos - earth_pos).dot(earth_shadow.axis);
+                (1.0 - along / earth_shadow.umbra_tip_dist)
+                    * (earth_shadow.umbra_tip_dist * earth_shadow.umbra_half_angle.tan())
+            };
+            if moon_to_axis + MOON_RADIUS_M < r_umbra_at_moon {
+                EclipseKind::LunarTotal
+            } else {
+                EclipseKind::LunarPartial
+            }
+        } else if in_penumbra(&earth_shadow, earth_pos, EARTH_RADIUS_M, moon_pos) {
+            EclipseKind::LunarPenumbral
+        } else {
+            EclipseKind::None
+        }
+    } else {
+        EclipseKind::None
+    };
+
+    let kind = if solar_kind != EclipseKind::None { solar_kind } else { lunar_kind };
+
+    // Magnitude: fraction of solar disc covered (solar) or Moon diameter in umbra (lunar)
+    let magnitude = match kind {
+        EclipseKind::SolarTotal | EclipseKind::SolarAnnular => 1.0,
+        EclipseKind::SolarPartial => {
+            let overlap = sun_ang + moon_ang - sep;
+            (overlap / (2.0 * sun_ang)).clamp(0.0, 1.0)
+        }
+        EclipseKind::SolarPenumbral => 0.0,
+        EclipseKind::LunarTotal => 1.0,
+        EclipseKind::LunarPartial | EclipseKind::LunarPenumbral => {
+            let v = moon_pos - earth_pos;
+            let along = v.dot(earth_shadow.axis);
+            let r_umbra = (1.0 - (along / earth_shadow.umbra_tip_dist).clamp(0.0, 1.0))
+                * (earth_shadow.umbra_tip_dist * earth_shadow.umbra_half_angle.tan());
+            let perp = (v - earth_shadow.axis * along).length();
+            ((r_umbra - perp + MOON_RADIUS_M) / (2.0 * MOON_RADIUS_M)).clamp(0.0, 1.0)
+        }
+        EclipseKind::None => 0.0,
+    };
+
+    EclipseData {
+        kind,
+        sun_moon_sep_rad: sep,
+        sun_ang_radius_rad: sun_ang,
+        moon_ang_radius_rad: moon_ang,
+        magnitude,
+        moon_shadow,
+        earth_shadow,
+    }
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::astronomy::time::constants::{AU_M, EARTH_SEMI_MAJOR_AXIS_M, MOON_SEMI_MAJOR_AXIS_M};
+
+    fn default_positions() -> (DVec3, DVec3, DVec3) {
+        let sun   = DVec3::ZERO;
+        let earth = DVec3::new(AU_M, 0.0, 0.0);
+        // Quarter-moon: Moon perpendicular to the Sun-Earth axis — no eclipse possible
+        let moon  = earth + DVec3::new(0.0, MOON_SEMI_MAJOR_AXIS_M, 0.0);
+        (sun, earth, moon)
+    }
+
+    #[test]
+    fn no_eclipse_at_quarter_moon_position() {
+        let (sun, earth, moon) = default_positions();
+        let data = compute_eclipse(sun, earth, moon);
+        assert_eq!(data.kind, EclipseKind::None,
+            "Moon at 90 deg elongation (quarter moon) should give no eclipse, got {:?}", data.kind);
+    }
+
+    #[test]
+    fn perfect_solar_alignment_is_total_or_annular() {
+        // Moon exactly between Earth and Sun at mean distances
+        let sun   = DVec3::ZERO;
+        let earth = DVec3::new(EARTH_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let moon  = earth - DVec3::new(MOON_SEMI_MAJOR_AXIS_M, 0.0, 0.0); // toward Sun
+        let data  = compute_eclipse(sun, earth, moon);
+        assert!(
+            data.kind == EclipseKind::SolarTotal || data.kind == EclipseKind::SolarAnnular,
+            "perfect alignment should give total or annular solar eclipse, got {:?}", data.kind
+        );
+    }
+
+    #[test]
+    fn perfect_lunar_alignment_is_total() {
+        // Moon exactly behind Earth from Sun
+        let sun   = DVec3::ZERO;
+        let earth = DVec3::new(EARTH_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let moon  = earth + DVec3::new(MOON_SEMI_MAJOR_AXIS_M, 0.0, 0.0); // away from Sun
+        let data  = compute_eclipse(sun, earth, moon);
+        assert_eq!(data.kind, EclipseKind::LunarTotal,
+            "Moon directly behind Earth should give lunar total eclipse, got {:?}", data.kind);
+    }
+
+    #[test]
+    fn solar_eclipse_magnitude_full_coverage() {
+        let sun   = DVec3::ZERO;
+        let earth = DVec3::new(EARTH_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let moon  = earth - DVec3::new(MOON_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let data  = compute_eclipse(sun, earth, moon);
+        assert!(data.magnitude > 0.9,
+            "perfect alignment magnitude should be ≥ 0.9, got {}", data.magnitude);
+    }
+
+    #[test]
+    fn lunar_eclipse_magnitude_full_coverage() {
+        let sun   = DVec3::ZERO;
+        let earth = DVec3::new(EARTH_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let moon  = earth + DVec3::new(MOON_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let data  = compute_eclipse(sun, earth, moon);
+        assert!(data.magnitude > 0.9,
+            "perfect lunar alignment magnitude should be ≥ 0.9, got {}", data.magnitude);
+    }
+
+    #[test]
+    fn near_miss_lateral_no_eclipse() {
+        // Moon offset laterally by 5× Moon radii — well outside shadow
+        let sun   = DVec3::ZERO;
+        let earth = DVec3::new(EARTH_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let lateral_offset = MOON_RADIUS_M * 5.0;
+        let moon_new  = earth - DVec3::new(MOON_SEMI_MAJOR_AXIS_M, 0.0, lateral_offset);
+        let moon_full = earth + DVec3::new(MOON_SEMI_MAJOR_AXIS_M, 0.0, lateral_offset);
+        let d_new  = compute_eclipse(sun, earth, moon_new);
+        let d_full = compute_eclipse(sun, earth, moon_full);
+        assert_eq!(d_new.kind,  EclipseKind::None, "lateral new moon should not eclipse");
+        assert_eq!(d_full.kind, EclipseKind::None, "lateral full moon should not eclipse");
+    }
+
+    #[test]
+    fn shadow_cone_umbra_tip_distance_is_positive() {
+        let cone = shadow_cone(DVec3::ZERO, DVec3::new(AU_M, 0.0, 0.0), SUN_RADIUS_M, MOON_RADIUS_M);
+        assert!(cone.umbra_tip_dist > 0.0, "umbra tip distance must be positive");
+        assert!(cone.umbra_tip_dist < AU_M, "umbra tip must be closer than Earth-Sun distance");
+    }
+
+    #[test]
+    fn umbra_half_angle_is_small() {
+        let cone = shadow_cone(DVec3::ZERO, DVec3::new(AU_M, 0.0, 0.0), SUN_RADIUS_M, EARTH_RADIUS_M);
+        assert!(cone.umbra_half_angle > 0.0 && cone.umbra_half_angle < 0.01,
+            "Earth umbra half-angle should be tiny (~0.0043 rad), got {}", cone.umbra_half_angle);
+    }
+
+    #[test]
+    fn angular_sizes_reasonable() {
+        let (sun, earth, moon) = default_positions();
+        let data = compute_eclipse(sun, earth, moon);
+        // Sun angular radius from Earth: ~0.267° = 0.00466 rad
+        assert!((data.sun_ang_radius_rad - 0.00466).abs() < 0.0002,
+            "Sun angular radius should be ~0.00466 rad, got {}", data.sun_ang_radius_rad);
+        // Moon angular radius from Earth at mean distance: ~0.259° = 0.00452 rad
+        assert!((data.moon_ang_radius_rad - 0.00452).abs() < 0.0002,
+            "Moon angular radius should be ~0.00452 rad, got {}", data.moon_ang_radius_rad);
+    }
+}
