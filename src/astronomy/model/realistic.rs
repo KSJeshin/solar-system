@@ -147,7 +147,7 @@ mod tests {
     };
 
     fn model() -> RealisticModel {
-        RealisticModel
+        RealisticModel::new(false)
     }
 
     #[test]

@@ -2,7 +2,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::time::constants::AU_M;
-use crate::camera::controller::{CameraMode, SurfaceLook};
+use crate::camera::controller::{CameraFollowTarget, CameraMode, SurfaceLook};
 use crate::information::{CurrentEclipseData, CurrentMoonPhase};
 use crate::rendering::orientation::EclipseShadowsVisible;
 use crate::observer::ObserverAltAz;
@@ -14,7 +14,7 @@ use crate::rendering::orientation::{
     OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible,
     TerminatorVisible, TropicsLatLinesVisible,
 };
-use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN};
+use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN, CustomMoonDistFactor, DisplayScaleMode};
 use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
 use super::time::TooltipText;
 
@@ -30,6 +30,7 @@ pub enum ActiveControlTab {
     Bodies,
     Controls,
     Info,
+    Help,
 }
 
 // ── Marker components ─────────────────────────────────────────────────────────
@@ -49,6 +50,7 @@ pub enum ControlTab {
     Bodies,
     Controls,
     Info,
+    Help,
 }
 
 #[derive(Component)]
@@ -164,6 +166,24 @@ pub struct DraggingObserverSlider(pub Option<ObserverSlider>);
 #[derive(Component)]
 pub struct BodySizeLabel(pub BodySizeSlider);
 
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct CameraFollowButton(pub CameraFollowTarget);
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct ScaleModeButton(pub DisplayScaleMode);
+
+#[derive(Component)]
+pub struct CustomDistSlider;
+
+#[derive(Component)]
+pub struct CustomDistFill;
+
+#[derive(Component)]
+pub struct CustomDistLabel;
+
+#[derive(Resource, Default)]
+pub struct DraggingCustomDist(pub bool);
+
 // ── Colors ─────────────────────────────────────────────────────────────────────
 
 fn bg_panel() -> Color        { Color::srgba(0.07, 0.07, 0.10, 0.92) }
@@ -239,6 +259,7 @@ pub fn spawn_control_panel(mut commands: Commands) {
                             spawn_tab_button(tabs, ControlTab::Bodies,  "Body",  false);
                             spawn_tab_button(tabs, ControlTab::Controls,"Keys",  false);
                             spawn_tab_button(tabs, ControlTab::Info,    "Info",  false);
+                            spawn_tab_button(tabs, ControlTab::Help,    "Help",  false);
                         });
 
                     // ── Content area ──────────────────────────────────────────
@@ -269,15 +290,15 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_toggle_row(c, "Termintr",   ToggleKind::Terminator,  true,  "Show / hide day/night terminator ring");
                                 spawn_toggle_row(c, "Sun Rays",   ToggleKind::SunRays,     false, "Show / hide sunlight ray lines");
                                 spawn_toggle_row(c, "Observer",   ToggleKind::Observer,    true,  "Show / hide surface observer marker");
-                                spawn_toggle_row(c, "Inert.Ref",  ToggleKind::InertialRef, false, "Show / hide inertial reference direction (vernal equinox — L-02)");
+                                spawn_toggle_row(c, "Inert.Ref",  ToggleKind::InertialRef, false, "Show / hide inertial reference direction (vernal equinox - L-02)");
                                 spawn_toggle_row(c, "Tropics",    ToggleKind::TropicsLatLines, false, "Show / hide Tropics of Cancer & Capricorn + polar circles");
                                 spawn_toggle_row(c, "GeoGrid",    ToggleKind::GeoGrid,         false, "Show / hide latitude/longitude grid on Earth");
                                 spawn_toggle_row(c, "Ecliptic",   ToggleKind::EclipticPlane,   false, "Show / hide ecliptic plane (Earth's orbital plane)");
                                 spawn_toggle_row(c, "Eq.Plane",   ToggleKind::EarthEqPlane,    false, "Show / hide Earth equatorial plane");
                                 spawn_toggle_row(c, "LunNodes",   ToggleKind::LunarNodes,      false, "Show / hide lunar ascending/descending node line");
                                 spawn_toggle_row(c, "Horizon",    ToggleKind::Horizon,         false, "Show / hide horizon ring at observer position");
-                                spawn_toggle_row(c, "Sun Path",   ToggleKind::SunPath,         false, "Show / hide Sun sky-path arc (±12 h)");
-                                spawn_toggle_row(c, "Moon Path",  ToggleKind::MoonPath,        false, "Show / hide Moon sky-path arc (±12 h)");
+                                spawn_toggle_row(c, "Sun Path",   ToggleKind::SunPath,         false, "Show / hide Sun sky-path arc (+/-12 h)");
+                                spawn_toggle_row(c, "Moon Path",  ToggleKind::MoonPath,        false, "Show / hide Moon sky-path arc (+/-12 h)");
                                 spawn_toggle_row(c, "Months",     ToggleKind::MonthLabels,     false, "Show / hide month labels around Earth's orbit (L-03)");
                                 spawn_toggle_row(c, "Eclip.Shd", ToggleKind::EclipseShadows,  true,  "Show / hide umbra and penumbra shadow cones (L-08/L-09)");
                             });
@@ -307,8 +328,8 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 })
                                 .with_children(|row| {
                                     for (label, kind, active, tip) in [
-                                        ("Circular", SimModelKind::Learning,  true,  "Circular orbits — constant angular velocity (educational)"),
-                                        ("Elliptic", SimModelKind::Realistic, false, "Keplerian elliptical orbits — varying speed (accurate)"),
+                                        ("Circular", SimModelKind::Learning,  true,  "Circular orbits - constant angular velocity (educational)"),
+                                        ("Elliptic", SimModelKind::Realistic, false, "Keplerian elliptical orbits - varying speed (accurate)"),
                                     ] {
                                         row.spawn((
                                             Button,
@@ -332,6 +353,15 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                     }
                                 });
 
+                                // ── Scale Mode ───────────────────────────────
+                                c.spawn((
+                                    Text::new("Scale"),
+                                    TextFont { font_size: 10.0, ..default() },
+                                    TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+                                ));
+                                spawn_scale_mode_row(c);
+                                spawn_custom_dist_row(c);
+
                                 c.spawn((
                                     Text::new("Surface Mode"),
                                     TextFont { font_size: 10.0, ..default() },
@@ -344,7 +374,7 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 })
                                 .with_children(|row| {
                                     for (label, smode, tip) in [
-                                        ("Plain",   SurfaceMode::Plain,    "Solid colour — best for day/night lessons"),
+                                        ("Plain",   SurfaceMode::Plain,    "Solid colour - best for day/night lessons"),
                                         ("Featrd",  SurfaceMode::Featured, "Procedural continents/maria surface"),
                                     ] {
                                         row.spawn((
@@ -394,6 +424,7 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                     TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
                                 ));
                                 spawn_camera_mode_row(c);
+                                spawn_camera_follow_row(c);
 
                                 // ── Observer ─────────────────────────────────
                                 c.spawn((
@@ -455,6 +486,20 @@ pub fn spawn_control_panel(mut commands: Commands) {
                                 spawn_info_section_header(c, "Eclipse");
                                 spawn_info_row(c, "Type",    InfoValue::EclipseKindDisplay);
                                 spawn_info_row(c, "Magnit.", InfoValue::EclipseMagnitude);
+                            });
+                            // Help tab (hidden initially)
+                            area.spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    padding: UiRect::all(Val::Px(8.0)),
+                                    row_gap: Val::Px(5.0),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                TabContent(ControlTab::Help),
+                            ))
+                            .with_children(|c| {
+                                spawn_help_content(c);
                             });
                         });
                 });
@@ -594,9 +639,9 @@ fn spawn_moon_mode_row(parent: &mut ChildBuilder) {
         })
         .with_children(|row| {
             for (label, mode, active, tip) in [
-                ("Sync",   MoonRotationMode::Synchronous, true,  "Tidally locked — same face towards Earth"),
-                ("None",   MoonRotationMode::NoRotation,  false, "No rotation — fixed in inertial space"),
-                ("Custom", MoonRotationMode::Custom,      false, "Custom rotation period — drag slider below"),
+                ("Sync",   MoonRotationMode::Synchronous, true,  "Tidally locked - same face towards Earth"),
+                ("None",   MoonRotationMode::NoRotation,  false, "No rotation - fixed in inertial space"),
+                ("Custom", MoonRotationMode::Custom,      false, "Custom rotation period - drag slider below"),
             ] {
                 row.spawn((
                     Button,
@@ -782,22 +827,161 @@ fn spawn_observer_slider_row(
         });
 }
 
+fn spawn_camera_follow_row(parent: &mut ChildBuilder) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for (label, target, tip) in [
+                ("Sun",   CameraFollowTarget::Sun,   "Orbit centred on the Sun (default)"),
+                ("Earth", CameraFollowTarget::Earth, "Orbit centred on Earth"),
+                ("Moon",  CameraFollowTarget::Moon,  "Orbit centred on the Moon"),
+                ("Free",  CameraFollowTarget::Free,  "Free pan - camera target stays where you left it"),
+            ] {
+                let active = target == CameraFollowTarget::Free;
+                row.spawn((
+                    Button,
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() }),
+                    CameraFollowButton(target),
+                    TooltipText(tip),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(label),
+                        TextFont { font_size: 10.0, ..default() },
+                        TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                    ));
+                });
+            }
+        });
+}
+
+fn spawn_scale_mode_row(parent: &mut ChildBuilder) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for (label, mode, active, tip) in [
+                ("Edu",    DisplayScaleMode::Educational, true,  "Educational: Moon 40x farther, bodies inflated for visibility"),
+                ("True",   DisplayScaleMode::True,        false, "True scale: physical distances and sizes (Moon/Earth tiny dots)"),
+                ("Custom", DisplayScaleMode::Custom,      false, "Custom: drag slider to set Moon distance factor"),
+            ] {
+                row.spawn((
+                    Button,
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() }),
+                    ScaleModeButton(mode),
+                    TooltipText(tip),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(label),
+                        TextFont { font_size: 10.0, ..default() },
+                        TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                    ));
+                });
+            }
+        });
+}
+
+fn spawn_custom_dist_row(parent: &mut ChildBuilder) {
+    const DEFAULT_FACTOR: f64 = 40.0;
+    const MIN_FACTOR: f64 = 1.0;
+    const MAX_FACTOR: f64 = 80.0;
+    let initial_frac = ((DEFAULT_FACTOR - MIN_FACTOR) / (MAX_FACTOR - MIN_FACTOR)) as f32;
+
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(3.0),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Text::new("Moon dist"),
+                    TextFont { font_size: 11.0, ..default() },
+                    TextColor(color_label()),
+                ));
+                row.spawn((
+                    Text::new(format!("{:.0}x", DEFAULT_FACTOR)),
+                    TextFont { font_size: 10.0, ..default() },
+                    TextColor(Color::srgb(0.72, 0.76, 0.90)),
+                    CustomDistLabel,
+                ));
+            });
+
+            col.spawn((
+                Button,
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(10.0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(bg_slider()),
+                CustomDistSlider,
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    Node {
+                        width: Val::Percent(initial_frac * 100.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(bg_slider_fill()),
+                    CustomDistFill,
+                ));
+            });
+        });
+}
+
 fn spawn_controls_ref(parent: &mut ChildBuilder) {
     let head_color = Color::srgb(0.78, 0.82, 1.0);
     let text_color = Color::srgb(0.58, 0.62, 0.76);
 
     let rows: &[(&str, &str, bool)] = &[
-        ("Camera",        "",                   true),
+        ("Orbit Camera",  "",                   true),
         ("Orbit",         "Left drag",          false),
         ("Pan",           "Right drag",         false),
-        ("Pan (3-fngr)",  "Ctrl+drag",          false),
+        ("Pan alt",       "Ctrl + left drag",   false),
         ("Zoom",          "Scroll",             false),
-        ("Reset",         "R",                  false),
+        ("Reset view",    "R",                  false),
         ("Time",          "",                   true),
         ("Play/Pause",    "|| button",          false),
         ("Reverse",       "<< button",          false),
         ("Speed",         "- / + buttons",      false),
         ("Year/Day",      "Sliders",            false),
+        ("Surface Cam",   "",                   true),
+        ("Look",          "Left drag",          false),
+        ("Zoom FOV",      "Scroll",             false),
+        ("Face N/E/S/W",  "N / E / S / W",      false),
+        ("Look up",       "Z",                  false),
+        ("Track Sun",     "T",                  false),
+        ("Track Moon",    "M",                  false),
     ];
 
     for (key, val, is_header) in rows {
@@ -830,6 +1014,71 @@ fn spawn_controls_ref(parent: &mut ChildBuilder) {
     }
 }
 
+fn spawn_help_content(parent: &mut ChildBuilder) {
+    let head_color = Color::srgb(0.78, 0.82, 1.0);
+    let text_color = Color::srgb(0.58, 0.62, 0.76);
+
+    let entries: &[(&str, &str, bool)] = &[
+        ("Scale Modes",    "",                                           true),
+        ("Edu",            "40x Moon dist, sizes inflated",              false),
+        ("True",           "Physical scale - bodies are tiny dots",      false),
+        ("Custom",         "Drag slider to set Moon dist factor",        false),
+        ("Camera Follow",  "",                                           true),
+        ("Sun/Earth/Moon", "Lock orbit cam to that body",                false),
+        ("Free",           "Pan enabled (default)",                      false),
+        ("Season Jumps",   "",                                           true),
+        ("VE/SS/AE/WS",    "Jump to equinoxes and solstices",            false),
+        ("Eclipse Jumps",  "",                                           true),
+        ("SE / LE",        "Scan up to 1 yr forward for eclipse",        false),
+        ("Surface View",   "",                                           true),
+        ("Enter",          "Body tab > Camera > Surface",                false),
+        ("Look around",    "Left drag",                                  false),
+        ("Zoom FOV",       "Scroll",                                     false),
+        ("Shortcuts",      "N E S W Z T M",                             false),
+        ("Moon Phases",    "",                                           true),
+        ("Illumination",   "Computed from Sun direction each frame",     false),
+        ("Libration",      "Moon wobble in Elliptic model (toggle)",     false),
+        ("Eclipses",       "",                                           true),
+        ("Shadows toggle", "View tab > Eclip.Shd",                      false),
+        ("Total solar",    "Moon fully covers Sun",                      false),
+        ("Annular",        "Moon too far - ring of Sun visible",         false),
+        ("Lunar",          "Earth shadow falls on Moon",                 false),
+        ("Body Sizes",     "",                                           true),
+        ("Sliders",        "0.2x - 2.0x (ignored in True scale)",        false),
+    ];
+
+    for (key, val, is_header) in entries {
+        if *is_header {
+            parent.spawn((
+                Text::new(*key),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(head_color),
+            ));
+        } else {
+            parent
+                .spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    column_gap: Val::Px(4.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        Text::new(*key),
+                        TextFont { font_size: 9.5, ..default() },
+                        TextColor(head_color),
+                        Node { flex_shrink: 0.0, ..default() },
+                    ));
+                    row.spawn((
+                        Text::new(*val),
+                        TextFont { font_size: 9.0, ..default() },
+                        TextColor(text_color),
+                    ));
+                });
+        }
+    }
+}
+
 fn spawn_info_section_header(parent: &mut ChildBuilder, title: &str) {
     parent.spawn((
         Text::new(title),
@@ -853,7 +1102,7 @@ fn spawn_info_row(parent: &mut ChildBuilder, label: &str, value_kind: InfoValue)
                 TextColor(Color::srgb(0.58, 0.62, 0.76)),
             ));
             row.spawn((
-                Text::new("—"),
+                Text::new("-"),
                 TextFont { font_size: 10.0, ..default() },
                 TextColor(Color::srgb(0.85, 0.88, 1.0)),
                 value_kind,
@@ -942,6 +1191,7 @@ pub fn tab_button_system(
                 ControlTab::Bodies   => ActiveControlTab::Bodies,
                 ControlTab::Controls => ActiveControlTab::Controls,
                 ControlTab::Info     => ActiveControlTab::Info,
+                ControlTab::Help     => ActiveControlTab::Help,
             };
         }
     }
@@ -961,6 +1211,7 @@ pub fn update_tab_display(
             (ControlTab::Bodies,   ActiveControlTab::Bodies)   => true,
             (ControlTab::Controls, ActiveControlTab::Controls) => true,
             (ControlTab::Info,     ActiveControlTab::Info)     => true,
+            (ControlTab::Help,     ActiveControlTab::Help)     => true,
             _ => false,
         };
         *bg = BackgroundColor(if is_active { bg_tab_active() } else { bg_tab_inactive() });
@@ -971,6 +1222,7 @@ pub fn update_tab_display(
             (ControlTab::Bodies,   ActiveControlTab::Bodies)   => true,
             (ControlTab::Controls, ActiveControlTab::Controls) => true,
             (ControlTab::Info,     ActiveControlTab::Info)     => true,
+            (ControlTab::Help,     ActiveControlTab::Help)     => true,
             _ => false,
         };
         node.display = if visible { Display::Flex } else { Display::None };
@@ -1496,5 +1748,102 @@ pub fn update_observer_slider_ui(
             ObserverSlider::Lat => format!("{:.1} N", lat_deg.0),
             ObserverSlider::Lon => format!("{:.1} E", lon_deg.0),
         });
+    }
+}
+
+pub fn camera_follow_button_system(
+    mut buttons: Query<(&Interaction, &CameraFollowButton), Changed<Interaction>>,
+    mut follow: ResMut<CameraFollowTarget>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            *follow = btn.0;
+        }
+    }
+}
+
+pub fn update_camera_follow_ui(
+    follow: Res<CameraFollowTarget>,
+    mut buttons: Query<(&CameraFollowButton, &mut BackgroundColor)>,
+) {
+    if !follow.is_changed() { return; }
+    for (btn, mut bg) in buttons.iter_mut() {
+        *bg = BackgroundColor(if btn.0 == *follow { bg_tab_active() } else { bg_tab_inactive() });
+    }
+}
+
+pub fn scale_mode_button_system(
+    mut buttons: Query<(&Interaction, &ScaleModeButton), Changed<Interaction>>,
+    mut mode: ResMut<DisplayScaleMode>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            *mode = btn.0;
+        }
+    }
+}
+
+pub fn update_scale_mode_ui(
+    mode: Res<DisplayScaleMode>,
+    mut buttons: Query<(&ScaleModeButton, &mut BackgroundColor)>,
+) {
+    if !mode.is_changed() { return; }
+    for (btn, mut bg) in buttons.iter_mut() {
+        *bg = BackgroundColor(if btn.0 == *mode { bg_tab_active() } else { bg_tab_inactive() });
+    }
+}
+
+const CUSTOM_DIST_MIN: f64 = 1.0;
+const CUSTOM_DIST_MAX: f64 = 80.0;
+
+pub fn custom_dist_slider_interaction(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    sliders: Query<&Interaction, With<CustomDistSlider>>,
+    mut custom_dist: ResMut<CustomMoonDistFactor>,
+    mut mode: ResMut<DisplayScaleMode>,
+    mut dragging: ResMut<DraggingCustomDist>,
+    mut drag_active: ResMut<SliderDragActive>,
+) {
+    if !mouse.pressed(MouseButton::Left) {
+        dragging.0 = false;
+        drag_active.0 = false;
+        return;
+    }
+
+    let Ok(window) = windows.get_single() else { return };
+    let Some(cursor) = window.cursor_position() else { return };
+
+    if mouse.just_pressed(MouseButton::Left) {
+        dragging.0 = false;
+        for interaction in sliders.iter() {
+            if matches!(interaction, Interaction::Pressed) {
+                dragging.0 = true;
+                *mode = DisplayScaleMode::Custom;
+                break;
+            }
+        }
+    }
+
+    if !dragging.0 { return; }
+    drag_active.0 = true;
+
+    let frac = right_panel_slider_fraction(cursor, window.width());
+    custom_dist.0 = CUSTOM_DIST_MIN + frac * (CUSTOM_DIST_MAX - CUSTOM_DIST_MIN);
+}
+
+pub fn update_custom_dist_ui(
+    custom_dist: Res<CustomMoonDistFactor>,
+    mut fills: Query<&mut Node, With<CustomDistFill>>,
+    mut labels: Query<&mut Text, With<CustomDistLabel>>,
+) {
+    if !custom_dist.is_changed() { return; }
+    let frac = ((custom_dist.0 - CUSTOM_DIST_MIN) / (CUSTOM_DIST_MAX - CUSTOM_DIST_MIN))
+        .clamp(0.0, 1.0) as f32;
+    for mut node in fills.iter_mut() {
+        node.width = Val::Percent(frac * 100.0);
+    }
+    for mut text in labels.iter_mut() {
+        *text = Text::new(format!("{:.0}x", custom_dist.0));
     }
 }

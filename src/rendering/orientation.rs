@@ -76,6 +76,31 @@ impl Default for EarthEqPlaneVisible { fn default() -> Self { Self(false) } }
 pub struct LunarNodesVisible(pub bool);
 impl Default for LunarNodesVisible { fn default() -> Self { Self(false) } }
 
+/// Tracks whether the Orbits overlay was auto-enabled because a plane overlay
+/// (Ecliptic or Lunar Nodes) was turned on. Used to auto-disable orbits when
+/// all plane overlays are turned off and the user never manually enabled them.
+#[derive(Resource, Default)]
+pub struct OrbitsAutoEnabled(pub bool);
+
+/// Auto-enable Orbits when Ecliptic or Lunar Node planes are switched on;
+/// auto-disable Orbits when all planes are switched off (only if auto-enabled).
+pub fn sync_orbit_plane_deps(
+    ecliptic: Res<EclipticPlaneVisible>,
+    nodes: Res<LunarNodesVisible>,
+    mut orbits: ResMut<OrbitsVisible>,
+    mut auto_flag: ResMut<OrbitsAutoEnabled>,
+) {
+    if !ecliptic.is_changed() && !nodes.is_changed() { return; }
+    let any_plane = ecliptic.0 || nodes.0;
+    if any_plane && !orbits.0 {
+        orbits.0 = true;
+        auto_flag.0 = true;
+    } else if !any_plane && auto_flag.0 {
+        orbits.0 = false;
+        auto_flag.0 = false;
+    }
+}
+
 #[derive(Resource)]
 pub struct HorizonVisible(pub bool);
 impl Default for HorizonVisible { fn default() -> Self { Self(false) } }

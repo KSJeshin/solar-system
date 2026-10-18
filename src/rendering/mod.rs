@@ -7,15 +7,17 @@ pub mod overlays;
 pub mod scale;
 
 use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, sync_surface_mode, update_labels, LabelsVisible, SurfaceMode};
-use lighting::setup_lighting;
+use lighting::{setup_lighting, sync_sun_light};
+use crate::camera::input::sync_display_origin;
 use orientation::{
     configure_orientation_gizmos, draw_orientation_widget, spawn_orientation_labels,
+    sync_orbit_plane_deps,
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EclipseShadowsVisible,
     EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible,
     MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg,
-    ObserverVisible, OrientationBgGizmos, OrientationGizmos, OrientationVisible, OrbitsVisible,
-    RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible, TerminatorVisible,
-    TropicsLatLinesVisible,
+    ObserverVisible, OrientationBgGizmos, OrientationGizmos, OrientationVisible, OrbitsAutoEnabled,
+    OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible,
+    TerminatorVisible, TropicsLatLinesVisible,
 };
 use overlays::{
     draw_body_paths, draw_earth_eq_plane, draw_eclipse_shadows, draw_ecliptic_plane,
@@ -24,7 +26,7 @@ use overlays::{
     draw_tropic_circles, spawn_month_labels, spawn_umbra_cones, update_month_labels,
     update_umbra_cone_transforms,
 };
-use scale::{BodySizeMultipliers, ScaleConfig};
+use scale::{BodySizeMultipliers, CustomMoonDistFactor, DisplayScaleMode, ScaleConfig, sync_scale_config};
 
 pub struct RenderingPlugin;
 
@@ -33,6 +35,8 @@ impl Plugin for RenderingPlugin {
         app.init_gizmo_group::<OrientationGizmos>()
             .init_gizmo_group::<OrientationBgGizmos>()
             .init_resource::<ScaleConfig>()
+            .init_resource::<DisplayScaleMode>()
+            .init_resource::<CustomMoonDistFactor>()
             .init_resource::<BodySizeMultipliers>()
             .init_resource::<LabelsVisible>()
             .init_resource::<SurfaceMode>()
@@ -53,6 +57,7 @@ impl Plugin for RenderingPlugin {
             .init_resource::<EclipticPlaneVisible>()
             .init_resource::<EarthEqPlaneVisible>()
             .init_resource::<LunarNodesVisible>()
+            .init_resource::<OrbitsAutoEnabled>()
             .init_resource::<HorizonVisible>()
             .init_resource::<SunPathVisible>()
             .init_resource::<MoonPathVisible>()
@@ -70,7 +75,11 @@ impl Plugin for RenderingPlugin {
                     spawn_umbra_cones,
                 ),
             )
-            .add_systems(Update, (sync_body_transforms, update_labels, sync_surface_mode, update_umbra_cone_transforms))
+            .add_systems(Update, sync_scale_config.before(sync_body_transforms))
+            .add_systems(Update, sync_orbit_plane_deps)
+            // sync_body_transforms must run after sync_display_origin so body positions and the
+            // floating origin are always derived from the same evaluate_model output.
+            .add_systems(Update, (sync_body_transforms, sync_sun_light, update_labels, sync_surface_mode, update_umbra_cone_transforms).after(sync_display_origin))
             .add_systems(
                 PostUpdate,
                 (

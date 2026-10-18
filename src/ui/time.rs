@@ -344,7 +344,7 @@ pub fn spawn_time_ui(mut commands: Commands) {
                                 Node { width: Val::Px(28.0), ..default() },
                             ));
                             spawn_rot_body_button(row, SelectedRotBody::Earth, "Earth", true,
-                                "Earth rotation  (sidereal day ≈ 23h 56m)");
+                                "Earth rotation (sidereal day ~23h 56m)");
                             spawn_rot_body_button(row, SelectedRotBody::Moon, "Moon", false,
                                 "Moon rotation  (period follows rotation mode)");
                             row.spawn((
@@ -394,18 +394,18 @@ pub fn spawn_time_ui(mut commands: Commands) {
                                 Node { width: Val::Px(28.0), ..default() },
                             ));
                             spawn_season_button(row, SeasonKind::VernalEquinox,   "VE",
-                                "Jump to nearest Vernal Equinox (~Mar 20) — Sun crosses equator northward");
+                                "Jump to nearest Vernal Equinox (~Mar 20) - Sun crosses equator northward");
                             spawn_season_button(row, SeasonKind::SummerSolstice,  "SS",
-                                "Jump to nearest Summer Solstice (~Jun 21) — Sun at maximum northern declination");
+                                "Jump to nearest Summer Solstice (~Jun 21) - Sun at maximum northern declination");
                             spawn_season_button(row, SeasonKind::AutumnalEquinox, "AE",
-                                "Jump to nearest Autumnal Equinox (~Sep 22) — Sun crosses equator southward");
+                                "Jump to nearest Autumnal Equinox (~Sep 22) - Sun crosses equator southward");
                             spawn_season_button(row, SeasonKind::WinterSolstice,  "WS",
-                                "Jump to nearest Winter Solstice (~Dec 21) — Sun at maximum southern declination");
+                                "Jump to nearest Winter Solstice (~Dec 21) - Sun at maximum southern declination");
                             divider(row);
                             spawn_eclipse_button(row, EclipseJumpKind::Solar, "SE",
-                                "Jump to next Solar Eclipse — scans up to 1 year forward (L-08)");
+                                "Jump to next Solar Eclipse - scans up to 1 year forward (L-08)");
                             spawn_eclipse_button(row, EclipseJumpKind::Lunar, "LE",
-                                "Jump to next Lunar Eclipse — scans up to 1 year forward (L-09)");
+                                "Jump to next Lunar Eclipse - scans up to 1 year forward (L-09)");
                         });
                 });
         });
@@ -747,9 +747,13 @@ pub fn tooltip_system(
     }
     if let Some(content) = hovered {
         *text = Text::new(content);
-        // Position above cursor, shifted left so it doesn't clip right edge.
-        node.left = Val::Px((cursor.x + 12.0).min(window.width() - 260.0));
-        node.top  = Val::Px(cursor.y - 28.0);
+        const TIP_W: f32 = 260.0;
+        const TIP_H: f32 = 22.0;
+        const MARGIN: f32 = 5.0;
+        let left = (cursor.x + 12.0).clamp(MARGIN, (window.width()  - TIP_W - MARGIN).max(MARGIN));
+        let top  = (cursor.y - 28.0).clamp(MARGIN, (window.height() - TIP_H - MARGIN).max(MARGIN));
+        node.left = Val::Px(left);
+        node.top  = Val::Px(top);
         *vis = Visibility::Visible;
     } else {
         *vis = Visibility::Hidden;

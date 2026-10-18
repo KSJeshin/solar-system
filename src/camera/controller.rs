@@ -29,6 +29,18 @@ pub enum CameraMode {
     SurfaceObserver,
 }
 
+/// Which body (if any) the orbit camera locks onto as it moves.
+/// In follow mode the camera target is updated to the body's rendered position every frame;
+/// pan input is suppressed so the view stays centred on the body.
+#[derive(Resource, Default, PartialEq, Clone, Copy, Debug)]
+pub enum CameraFollowTarget {
+    Sun,
+    Earth,
+    Moon,
+    #[default]
+    Free,   // Pan enabled; camera target stays where the user left it
+}
+
 /// What the surface observer camera tracks.
 #[derive(Resource, Default, PartialEq, Clone, Copy, Debug)]
 pub enum SurfaceTrack {

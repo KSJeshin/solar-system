@@ -3,16 +3,96 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
-use super::controller::{CameraMode, CompassDir, OrbitCamera, SurfaceLook, SurfaceTrack, SurfaceWorldFrame};
+use super::controller::{CameraFollowTarget, CameraMode, CompassDir, OrbitCamera, SurfaceLook, SurfaceTrack, SurfaceWorldFrame};
 use crate::astronomy::model::body_state::BodyId;
 use crate::rendering::bodies::BodyMarker;
 use crate::rendering::orientation::{ObserverLatDeg, ObserverLonDeg};
-use crate::rendering::scale::ScaleConfig;
+use crate::rendering::scale::{DisplayScaleMode, ScaleConfig};
 use crate::simulation::{OrbitFreezeActive, SliderDragActive};
 use crate::simulation::state::CurrentSimState;
 
+/// Shift the Bevy world origin to the followed body every frame.
+/// The followed body sits at (0,0,0), maximising f32 precision near the focal point.
+/// When follow is Free the origin stays at Vec3::ZERO (behaviour unchanged).
+pub fn sync_display_origin(
+    follow: Res<CameraFollowTarget>,
+    sim_state: Res<CurrentSimState>,
+    mut scale: ResMut<ScaleConfig>,
+) {
+    let s = &sim_state.0;
+    let new_origin = match *follow {
+        CameraFollowTarget::Free  => Vec3::ZERO,
+        CameraFollowTarget::Sun   => scale.ecliptic_raw(s.sun.position_m),
+        CameraFollowTarget::Earth => scale.ecliptic_raw(s.earth.position_m),
+        CameraFollowTarget::Moon  => {
+            let earth_raw   = scale.ecliptic_raw(s.earth.position_m);
+            let moon_offset = s.moon.position_m - s.earth.position_m;
+            earth_raw + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor)
+        }
+    };
+    scale.display_origin = new_origin;
+}
+
+/// Adjust the camera's perspective near/far clip planes to match the zoom distance.
+/// In True scale mode the default near=0.1 is orders of magnitude larger than the
+/// zoom distance, making everything invisible. Edu/Custom mode restores the defaults.
+pub fn sync_camera_clip(
+    scale_mode: Res<DisplayScaleMode>,
+    cam: Res<OrbitCamera>,
+    cam_mode: Res<CameraMode>,
+    scale: Res<ScaleConfig>,
+    mut query: Query<&mut Projection, With<Camera3d>>,
+) {
+    for mut proj in query.iter_mut() {
+        if let Projection::Perspective(ref mut p) = *proj {
+            match *scale_mode {
+                DisplayScaleMode::True => match *cam_mode {
+                    CameraMode::Orbit => {
+                        p.near = (cam.distance * 0.01).max(1e-6);
+                        p.far  = (cam.distance * 5000.0).max(25.0);
+                    }
+                    CameraMode::SurfaceObserver => {
+                        // Camera sits just outside Earth's surface; near must be much smaller
+                        // than Earth's radius, far must reach the Sun (~10 display units).
+                        p.near = (scale.earth_radius * 0.001).max(1e-6);
+                        p.far  = 20.0;
+                    }
+                },
+                _ => {
+                    p.near = 0.1;
+                    p.far  = 1000.0;
+                }
+            }
+        }
+    }
+}
+
+/// When the follow target changes in True scale mode, snap zoom to show the body
+/// at a comfortable size (~1/4 of the 25° FOV). User is then free to zoom in/out.
+pub fn auto_zoom_on_follow(
+    follow: Res<CameraFollowTarget>,
+    scale_mode: Res<DisplayScaleMode>,
+    scale: Res<ScaleConfig>,
+    mut cam: ResMut<OrbitCamera>,
+) {
+    if !follow.is_changed() { return; }
+    if *scale_mode != DisplayScaleMode::True { return; }
+    if *follow == CameraFollowTarget::Free { return; }
+
+    let radius = match *follow {
+        CameraFollowTarget::Sun   => scale.sun_radius,
+        CameraFollowTarget::Earth => scale.earth_radius,
+        CameraFollowTarget::Moon  => scale.moon_radius,
+        CameraFollowTarget::Free  => unreachable!(),
+    };
+    // 15× radius → body subtends ~7.6° = ~30% of the 25° FOV width
+    cam.distance = radius * 15.0;
+}
+
 pub fn orbit_input(
     cam_mode: Res<CameraMode>,
+    follow: Res<CameraFollowTarget>,
+    scale_mode: Res<DisplayScaleMode>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut motion: EventReader<MouseMotion>,
@@ -37,6 +117,9 @@ pub fn orbit_input(
         return;
     }
 
+    // Pan is disabled when following a body — the target is locked to the body each frame.
+    let pan_allowed = *follow == CameraFollowTarget::Free;
+
     let left = mouse.pressed(MouseButton::Left);
     let right = mouse.pressed(MouseButton::Right);
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
@@ -46,19 +129,19 @@ pub fn orbit_input(
 
     if left {
         for e in motion.read() {
-            if ctrl {
+            if ctrl && pan_allowed {
                 // Ctrl + left drag = pan (matches macOS three-finger drag + Ctrl)
                 let (right_dir, up_dir) = camera_right_up(&cam);
                 let speed = cam.distance * 0.0012;
                 cam.target -= right_dir * e.delta.x * speed;
                 cam.target += up_dir * e.delta.y * speed;
-            } else {
+            } else if !ctrl {
                 // Orbit
                 cam.yaw   -= e.delta.x * 0.005;
-                cam.pitch += e.delta.y * 0.005; // unclamped — full sphere rotation
+                cam.pitch += e.delta.y * 0.005;
             }
         }
-    } else if right {
+    } else if right && pan_allowed {
         for e in motion.read() {
             let (right_dir, up_dir) = camera_right_up(&cam);
             let speed = cam.distance * 0.0012;
@@ -70,16 +153,41 @@ pub fn orbit_input(
     }
 
     for e in scroll.read() {
-        if ctrl {
+        if ctrl && pan_allowed {
             // Ctrl + scroll/two-finger-swipe = pan
             let (right_dir, up_dir) = camera_right_up(&cam);
             let speed = cam.distance * 0.008;
             cam.target -= right_dir * e.x * speed;
             cam.target += up_dir * e.y * speed;
         } else {
-            cam.distance = (cam.distance * (1.0 - e.y * 0.1)).clamp(2.0, 200.0);
+            let (d_min, d_max) = match *scale_mode {
+                DisplayScaleMode::True => (0.00005_f32, 1200.0_f32),
+                _                     => (0.5_f32,      200.0_f32),
+            };
+            cam.distance = (cam.distance * (1.0 - e.y * 0.1)).clamp(d_min, d_max);
         }
     }
+}
+
+/// Lock the orbit-camera target to the followed body's rendered position each frame.
+pub fn update_follow_target(
+    follow: Res<CameraFollowTarget>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+    mut cam: ResMut<OrbitCamera>,
+) {
+    if *follow == CameraFollowTarget::Free { return; }
+    let s = &sim_state.0;
+    let earth_b = scale.ecliptic_to_bevy(s.earth.position_m);
+    let moon_offset = s.moon.position_m - s.earth.position_m;
+    let moon_b = earth_b + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+
+    cam.target = match *follow {
+        CameraFollowTarget::Sun   => Vec3::ZERO,
+        CameraFollowTarget::Earth => earth_b,
+        CameraFollowTarget::Moon  => moon_b,
+        CameraFollowTarget::Free  => unreachable!(),
+    };
 }
 
 fn camera_right_up(cam: &OrbitCamera) -> (Vec3, Vec3) {

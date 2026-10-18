@@ -7,9 +7,12 @@ use crate::astronomy::model::body_state::BodyId;
 use crate::astronomy::time::constants::{
     EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_SEMI_MAJOR_AXIS_M, EARTH_SIDEREAL_YEAR_S,
     MOON_ASCENDING_NODE_J2000_RAD, MOON_INCLINATION_RAD,
+    EARTH_ECCENTRICITY, EARTH_ARG_PERIAPSIS_RAD,
+    MOON_SEMI_MAJOR_AXIS_M, MOON_ECCENTRICITY, MOON_ARG_PERIAPSIS_RAD,
 };
 use crate::astronomy::time::SimTime;
 use bevy::math::DVec3;
+use crate::simulation::SimModelKind;
 use crate::simulation::state::{ActiveModel, CurrentSimState};
 use super::bodies::BodyMarker;
 use super::scale::ScaleConfig;
@@ -28,6 +31,7 @@ pub fn draw_orbit_trails(
     body_lines_visible: Res<BodyLinesVisible>,
     sim_state: Res<CurrentSimState>,
     scale: Res<ScaleConfig>,
+    model_kind: Res<SimModelKind>,
 ) {
     let show_orbits = orbits_visible.0;
     let show_lines  = body_lines_visible.0;
@@ -51,22 +55,68 @@ pub fn draw_orbit_trails(
 
     if !show_orbits { return; }
 
-    // ── Earth orbit (ecliptic plane, normal = +Y) ─────────────────────────────
-    let earth_r      = (state.earth.position_m - state.sun.position_m).length();
-    let earth_r_disp = (earth_r * scale.display_per_m) as f32;
-    draw_ring(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp, 72,
-        Color::srgba(0.30, 0.48, 0.82, 0.30));
-    draw_orbit_arrow(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp,
-        PI * 0.75, Color::srgba(0.40, 0.58, 0.92, 0.70));
+    let realistic = *model_kind == SimModelKind::Realistic;
 
-    // ── Moon orbit (tilted 5.145°, ascending node Ω J2000.0) ─────────────────
-    let moon_r      = (state.moon.position_m - state.earth.position_m).length();
-    let moon_r_disp = (moon_r * scale.display_per_m * scale.moon_distance_factor) as f32;
-    let moon_normal = moon_orbit_normal_bevy();
-    draw_ring(&mut gizmos, earth_pos, moon_normal, moon_r_disp, 72,
-        Color::srgba(0.50, 0.50, 0.68, 0.25));
-    draw_orbit_arrow(&mut gizmos, earth_pos, moon_normal, moon_r_disp,
-        PI * 0.75, Color::srgba(0.60, 0.60, 0.78, 0.65));
+    // ── Earth orbit ───────────────────────────────────────────────────────────
+    if realistic {
+        // Keplerian ellipse: ω = argument of periapsis in the ecliptic plane.
+        // Ecliptic periapsis direction (cos ω, sin ω, 0) → Bevy (x, z=0, -y) = (cos ω, 0, -sin ω).
+        let w = EARTH_ARG_PERIAPSIS_RAD as f32;
+        let a = (EARTH_SEMI_MAJOR_AXIS_M * scale.display_per_m) as f32;
+        let e = EARTH_ECCENTRICITY as f32;
+        let peri_dir  = Vec3::new( w.cos(), 0.0, -w.sin());
+        let minor_dir = Vec3::new(-w.sin(), 0.0, -w.cos()); // CCW from above (+Y) in ecliptic XZ plane
+        draw_ellipse_orbit(&mut gizmos, sun_pos, peri_dir, minor_dir, a, e, 144,
+            Color::srgba(0.30, 0.48, 0.82, 0.30));
+        draw_ellipse_arrow(&mut gizmos, sun_pos, peri_dir, minor_dir, a, e, PI * 0.75,
+            Color::srgba(0.40, 0.58, 0.92, 0.70));
+    } else {
+        let earth_r      = (state.earth.position_m - state.sun.position_m).length();
+        let earth_r_disp = (earth_r * scale.display_per_m) as f32;
+        draw_ring(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp, 72,
+            Color::srgba(0.30, 0.48, 0.82, 0.30));
+        draw_orbit_arrow(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp,
+            PI * 0.75, Color::srgba(0.40, 0.58, 0.92, 0.70));
+    }
+
+    // ── Moon orbit ────────────────────────────────────────────────────────────
+    if realistic {
+        // Full 3-D Keplerian ellipse from Ω (ascending node), i (inclination), ω (arg periapsis).
+        let big_w = MOON_ASCENDING_NODE_J2000_RAD as f32;
+        let incl  = MOON_INCLINATION_RAD as f32;
+        let w     = MOON_ARG_PERIAPSIS_RAD as f32;
+        let a     = (MOON_SEMI_MAJOR_AXIS_M * scale.display_per_m * scale.moon_distance_factor) as f32;
+        let e     = MOON_ECCENTRICITY as f32;
+
+        let (cos_w, sin_w) = (w.cos(), w.sin());
+        let (cos_bw, sin_bw) = (big_w.cos(), big_w.sin());
+        let (cos_i, sin_i) = (incl.cos(), incl.sin());
+
+        // Periapsis unit vector in ecliptic frame, mapped to Bevy (x_ecl, y_ecl, z_ecl) → (x, z, -y)
+        let px_e = cos_w * cos_bw - sin_w * cos_i * sin_bw;
+        let py_e = cos_w * sin_bw + sin_w * cos_i * cos_bw;
+        let pz_e = sin_w * sin_i;
+        let peri_dir = Vec3::new(px_e, pz_e, -py_e).normalize();
+
+        // Minor axis unit vector in ecliptic frame, mapped to Bevy
+        let mx_e = -sin_w * cos_bw - cos_w * cos_i * sin_bw;
+        let my_e = -sin_w * sin_bw + cos_w * cos_i * cos_bw;
+        let mz_e =  cos_w * sin_i;
+        let minor_dir = Vec3::new(mx_e, mz_e, -my_e).normalize();
+
+        draw_ellipse_orbit(&mut gizmos, earth_pos, peri_dir, minor_dir, a, e, 144,
+            Color::srgba(0.50, 0.50, 0.68, 0.25));
+        draw_ellipse_arrow(&mut gizmos, earth_pos, peri_dir, minor_dir, a, e, PI * 0.75,
+            Color::srgba(0.60, 0.60, 0.78, 0.65));
+    } else {
+        let moon_r      = (state.moon.position_m - state.earth.position_m).length();
+        let moon_r_disp = (moon_r * scale.display_per_m * scale.moon_distance_factor) as f32;
+        let moon_normal = moon_orbit_normal_bevy();
+        draw_ring(&mut gizmos, earth_pos, moon_normal, moon_r_disp, 72,
+            Color::srgba(0.50, 0.50, 0.68, 0.25));
+        draw_orbit_arrow(&mut gizmos, earth_pos, moon_normal, moon_r_disp,
+            PI * 0.75, Color::srgba(0.60, 0.60, 0.78, 0.65));
+    }
 }
 
 /// Moon orbital plane normal in Bevy world space at J2000.0.
@@ -293,6 +343,8 @@ pub fn draw_geo_grid(
 }
 
 /// Filled disc marking the ecliptic plane (Earth's orbital plane around the Sun).
+/// No orbit ring is drawn here — use the Orbits overlay for the ring.
+/// The fill radius uses the fixed semi-major axis so it stays stable over time.
 pub fn draw_ecliptic_plane(
     mut gizmos: Gizmos,
     visible: Res<EclipticPlaneVisible>,
@@ -300,22 +352,20 @@ pub fn draw_ecliptic_plane(
     scale: Res<ScaleConfig>,
 ) {
     if !visible.0 { return; }
-    let state = &sim_state.0;
+    let state   = &sim_state.0;
     let sun_pos = scale.ecliptic_to_bevy(state.sun.position_m);
-    let orbit_r = ((state.earth.position_m - state.sun.position_m).length() * scale.display_per_m) as f32;
-    // Ecliptic plane normal = Bevy +Y; in-plane basis: u=−Z, v=−X (from normal.cross(aux) chain)
-    let u_dir = Vec3::new(0.0, 0.0, -1.0); // -Z
-    let v_dir = Vec3::new(-1.0, 0.0, 0.0); // -X
+    let orbit_r = (EARTH_SEMI_MAJOR_AXIS_M * scale.display_per_m) as f32;
+    // Ecliptic plane: normal = Bevy +Y. In-plane basis fixed to ecliptic axes.
+    let u_dir  = Vec3::new(1.0, 0.0, 0.0); // ecliptic +X → Bevy +X
+    let v_dir  = Vec3::new(0.0, 0.0, 1.0); // ecliptic +Y → Bevy +Z (flipped sign in ecliptic_to_bevy)
     let fill_c = Color::srgba(0.55, 0.62, 0.92, 0.04);
-    let ring_c  = Color::srgba(0.55, 0.62, 0.92, 0.32);
     const STEPS: u32 = 80;
     for i in 0..=STEPS {
-        let t = (i as f32 / STEPS as f32) * 2.0 - 1.0;
+        let t    = (i as f32 / STEPS as f32) * 2.0 - 1.0;
         let half = (1.0 - t * t).sqrt() * orbit_r;
-        let mid = sun_pos + v_dir * (t * orbit_r);
+        let mid  = sun_pos + v_dir * (t * orbit_r);
         gizmos.line(mid - u_dir * half, mid + u_dir * half, fill_c);
     }
-    draw_ring(&mut gizmos, sun_pos, Vec3::Y, orbit_r, 72, ring_c);
 }
 
 /// Filled disc in Earth's equatorial plane, showing axial tilt relative to the ecliptic.
@@ -368,20 +418,19 @@ pub fn draw_lunar_nodes(
     let node_dir    = Vec3::new(omega.cos(), 0.0, -omega.sin());
     let moon_normal = moon_orbit_normal_bevy();
 
-    // ── Lunar equatorial / orbital plane (amber filled disc) ─────────────────
+    // ── Lunar orbital plane (amber filled disc) ──────────────────────────────
+    // No ring drawn here — the Orbits overlay already draws the Moon orbit ring.
     let aux   = if moon_normal.dot(Vec3::X).abs() < 0.9 { Vec3::X } else { Vec3::Z };
     let u_dir = moon_normal.cross(aux).normalize();
     let v_dir = moon_normal.cross(u_dir).normalize();
     let fill_c = Color::srgba(0.92, 0.72, 0.22, 0.05);
-    let ring_c = Color::srgba(0.92, 0.72, 0.22, 0.28);
     const STEPS: u32 = 40;
     for i in 0..=STEPS {
-        let t = (i as f32 / STEPS as f32) * 2.0 - 1.0;
+        let t    = (i as f32 / STEPS as f32) * 2.0 - 1.0;
         let half = (1.0 - t * t).sqrt() * moon_dist;
         let mid  = earth_pos + v_dir * (t * moon_dist);
         gizmos.line(mid - u_dir * half, mid + u_dir * half, fill_c);
     }
-    draw_ring(&mut gizmos, earth_pos, moon_normal, moon_dist, 64, ring_c);
 
     // ── Node crosses ─────────────────────────────────────────────────────────
     let tang       = moon_normal.cross(node_dir).normalize();
@@ -918,6 +967,50 @@ fn draw_half_meridian(gizmos: &mut Gizmos, pos: Vec3, north: Vec3, lon_dir: Vec3
             color,
         );
     }
+}
+
+/// Elliptical orbit trail: `focus` is the primary body (Sun or Earth), `peri_dir` / `minor_dir`
+/// are the unit axes of the ellipse in world space, `a` is the semi-major axis in display units.
+fn draw_ellipse_orbit<T: GizmoConfigGroup>(
+    gizmos: &mut Gizmos<T>,
+    focus: Vec3,
+    peri_dir: Vec3,
+    minor_dir: Vec3,
+    a: f32,
+    e: f32,
+    segs: u32,
+    color: Color,
+) {
+    let b      = a * (1.0 - e * e).sqrt();
+    let center = focus - peri_dir * (a * e);
+    for i in 0..segs {
+        let t0 = i as f32 / segs as f32 * TAU;
+        let t1 = (i + 1) as f32 / segs as f32 * TAU;
+        let p0 = center + peri_dir * (a * t0.cos()) + minor_dir * (b * t0.sin());
+        let p1 = center + peri_dir * (a * t1.cos()) + minor_dir * (b * t1.sin());
+        gizmos.line(p0, p1, color);
+    }
+}
+
+/// Direction-of-motion arrowhead placed on an ellipse at parametric angle `t`.
+fn draw_ellipse_arrow(
+    gizmos: &mut Gizmos,
+    focus: Vec3,
+    peri_dir: Vec3,
+    minor_dir: Vec3,
+    a: f32,
+    e: f32,
+    t: f32,
+    color: Color,
+) {
+    let b      = a * (1.0 - e * e).sqrt();
+    let center = focus - peri_dir * (a * e);
+    let tip    = center + peri_dir * (a * t.cos()) + minor_dir * (b * t.sin());
+    let tang   = (-peri_dir * (a * t.sin()) + minor_dir * (b * t.cos())).normalize();
+    let radial = (tip - center).normalize();
+    let wing   = a * 0.09;
+    gizmos.line(tip, tip - tang * wing + radial * wing * 0.45, color);
+    gizmos.line(tip, tip - tang * wing - radial * wing * 0.45, color);
 }
 
 /// Ring (circle) perpendicular to `normal`, generic over gizmo config group.

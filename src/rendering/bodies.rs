@@ -5,7 +5,7 @@ use bevy::render::{
 };
 use crate::astronomy::model::body_state::BodyId;
 use crate::simulation::state::CurrentSimState;
-use super::scale::{BodySizeMultipliers, ScaleConfig};
+use super::scale::{BodySizeMultipliers, DisplayScaleMode, ScaleConfig};
 
 #[derive(Resource)]
 pub struct LabelsVisible(pub bool);
@@ -107,6 +107,7 @@ pub fn spawn_labels(mut commands: Commands) {
 pub fn sync_body_transforms(
     sim_state: Res<CurrentSimState>,
     scale: Res<ScaleConfig>,
+    scale_mode: Res<DisplayScaleMode>,
     multipliers: Res<BodySizeMultipliers>,
     mut bodies: Query<(&BodyMarker, &mut Transform)>,
 ) {
@@ -117,11 +118,18 @@ pub fn sync_body_transforms(
     let moon_bevy =
         earth_bevy + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
 
+    // In True scale the sizes are physically fixed; size sliders are ignored.
+    let (ms, me, mm) = if *scale_mode == DisplayScaleMode::True {
+        (1.0_f32, 1.0_f32, 1.0_f32)
+    } else {
+        (multipliers.sun, multipliers.earth, multipliers.moon)
+    };
+
     for (marker, mut transform) in bodies.iter_mut() {
         let (pos, q, display_radius) = match marker.0 {
-            BodyId::Sun => (sun_bevy, state.sun.orientation, scale.sun_radius * multipliers.sun),
-            BodyId::Earth => (earth_bevy, state.earth.orientation, scale.earth_radius * multipliers.earth),
-            BodyId::Moon => (moon_bevy, state.moon.orientation, scale.moon_radius * multipliers.moon),
+            BodyId::Sun   => (sun_bevy,   state.sun.orientation,   scale.sun_radius   * ms),
+            BodyId::Earth => (earth_bevy, state.earth.orientation, scale.earth_radius * me),
+            BodyId::Moon  => (moon_bevy,  state.moon.orientation,  scale.moon_radius  * mm),
         };
         transform.translation = pos;
         // Ecliptic DQuat → Bevy Quat: axis permutation (ax, ay, az) → (ax, az, −ay).
