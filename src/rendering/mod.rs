@@ -20,10 +20,11 @@ use orientation::{
     TerminatorVisible, TropicsLatLinesVisible,
 };
 use overlays::{
-    draw_body_paths, draw_earth_eq_plane, draw_eclipse_shadows, draw_ecliptic_plane,
+    draw_body_paths, draw_earth_eq_plane, draw_eclipse_shadows,
     draw_equators, draw_geo_grid, draw_horizon, draw_inertial_ref, draw_lunar_nodes,
     draw_observer, draw_orbit_trails, draw_rotation_axes, draw_sun_rays, draw_terminator,
-    draw_tropic_circles, spawn_month_labels, spawn_umbra_cones, update_month_labels,
+    draw_tropic_circles, spawn_month_labels, spawn_plane_meshes, spawn_umbra_cones,
+    update_ecliptic_plane_mesh, update_lunar_node_plane_mesh, update_month_labels,
     update_umbra_cone_transforms,
 };
 use scale::{BodySizeMultipliers, CustomMoonDistFactor, DisplayScaleMode, ScaleConfig, sync_scale_config};
@@ -73,13 +74,16 @@ impl Plugin for RenderingPlugin {
                     configure_orientation_gizmos,
                     spawn_month_labels,
                     spawn_umbra_cones,
+                    spawn_plane_meshes,
                 ),
             )
             .add_systems(Update, sync_scale_config.before(sync_body_transforms))
             .add_systems(Update, sync_orbit_plane_deps)
             // sync_body_transforms must run after sync_display_origin so body positions and the
             // floating origin are always derived from the same evaluate_model output.
-            .add_systems(Update, (sync_body_transforms, sync_sun_light, update_labels, sync_surface_mode, update_umbra_cone_transforms).after(sync_display_origin))
+            .add_systems(Update, (sync_body_transforms, sync_sun_light, update_labels, sync_surface_mode,
+                update_umbra_cone_transforms, update_ecliptic_plane_mesh, update_lunar_node_plane_mesh)
+                .after(sync_display_origin))
             .add_systems(
                 PostUpdate,
                 (
@@ -93,7 +97,6 @@ impl Plugin for RenderingPlugin {
                     draw_observer,
                     draw_tropic_circles,
                     draw_geo_grid,
-                    draw_ecliptic_plane,
                     draw_earth_eq_plane,
                     draw_lunar_nodes,
                     draw_horizon,
