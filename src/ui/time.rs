@@ -1,8 +1,10 @@
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
+use bevy::render::camera::RenderTarget;
+use bevy::window::{PrimaryWindow, WindowRef};
 use crate::astronomy::eclipse::compute_eclipse;
 use crate::astronomy::time::{calendar::sim_time_to_date, SimTime};
 use crate::astronomy::time::constants::{EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_SIDEREAL_YEAR_S};
+use crate::camera::controller::{SurfaceWindowActive, SurfaceWindowEntity};
 use crate::simulation::clock::MasterClock;
 use crate::simulation::state::ActiveModel;
 use crate::simulation::{MoonCustomPeriodDays, MoonRotationMode, SliderDragActive};
@@ -1013,4 +1015,490 @@ fn find_next_eclipse(
         }
     }
     None
+}
+
+// ── Surface observer bottom panel ─────────────────────────────────────────────
+// Duplicates the transport + slider rows of the main panel, but uses distinct
+// marker components so that get_single_mut() calls in the main-panel systems
+// never collide with the surface-panel entities.
+
+#[derive(Component)] pub struct SurfaceDateTimeText;
+#[derive(Component)] pub struct SurfaceSpeedText;
+#[derive(Component)] pub struct SurfacePlayPauseText;
+#[derive(Component)] pub struct SurfaceBottomPanelContent;
+#[derive(Component)] pub struct SurfaceBottomPanelToggleText;
+#[derive(Component)] pub struct SurfaceBottomPanelToggle;
+
+#[derive(Component, Clone, Copy)]
+pub struct SurfaceSliderTrack(pub SliderKind);
+
+#[derive(Component, Clone, Copy)]
+pub struct SurfaceSliderFill(pub SliderKind);
+
+#[derive(Component, Clone, Copy)]
+pub struct SurfaceSliderValueText(pub SliderKind);
+
+#[derive(Resource, Default)]
+pub struct SurfacePanelCollapsed(pub bool);
+
+#[derive(Resource, Default)]
+pub struct SurfacePanelEntities {
+    pub ui_camera: Option<Entity>,
+    pub panel_root: Option<Entity>,
+}
+
+#[derive(Resource, Default)]
+pub struct DraggingSurfaceTimeSlider(pub Option<SliderKind>);
+
+fn spawn_surface_slider_group(parent: &mut ChildBuilder, kind: SliderKind, label: &str) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            flex_grow: 1.0,
+            column_gap: Val::Px(5.0),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Text::new(label),
+                TextFont { font_size: 11.0, ..default() },
+                TextColor(Color::srgb(0.6, 0.65, 0.78)),
+                Node { width: Val::Px(28.0), ..default() },
+            ));
+            row.spawn((
+                Button,
+                Node {
+                    flex_grow: 1.0,
+                    height: Val::Px(10.0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.18, 0.18, 0.22)),
+                SurfaceSliderTrack(kind),
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    Node {
+                        width: Val::Percent(50.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.28, 0.55, 0.88)),
+                    SurfaceSliderFill(kind),
+                ));
+            });
+            row.spawn((
+                Text::new(""),
+                TextFont { font_size: 11.0, ..default() },
+                TextColor(Color::srgb(0.75, 0.82, 0.95)),
+                Node { width: Val::Px(44.0), ..default() },
+                SurfaceSliderValueText(kind),
+            ));
+        });
+}
+
+/// Spawns or despawns the surface-window UI camera + bottom panel, triggered by
+/// SurfaceWindowActive changing. Must run after manage_surface_window so that
+/// SurfaceWindowEntity.window is already populated when opening.
+pub fn manage_surface_panel(
+    surface_active: Res<SurfaceWindowActive>,
+    surface_ent: Res<SurfaceWindowEntity>,
+    mut commands: Commands,
+    mut surf_panel: ResMut<SurfacePanelEntities>,
+    mut collapsed: ResMut<SurfacePanelCollapsed>,
+) {
+    if !surface_active.is_changed() { return; }
+
+    if surface_active.0 {
+        let Some(win) = surface_ent.window else { return };
+        collapsed.0 = false;
+
+        let ui_cam = commands.spawn((
+            Camera2d,
+            Camera {
+                target: RenderTarget::Window(WindowRef::Entity(win)),
+                order: 10,
+                ..default()
+            },
+        )).id();
+
+        let panel_root = commands.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(0.0),
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.06, 0.06, 0.08, 0.92)),
+            TargetCamera(ui_cam),
+        ))
+        .with_children(|panel| {
+            panel
+                .spawn((
+                    Button,
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(14.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.12, 0.12, 0.16, 0.95)),
+                    SurfaceBottomPanelToggle,
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new("^"),
+                        TextFont { font_size: 10.0, ..default() },
+                        TextColor(Color::srgba(0.7, 0.7, 0.8, 0.9)),
+                        SurfaceBottomPanelToggleText,
+                    ));
+                });
+
+            panel
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        padding: UiRect::new(
+                            Val::Px(6.0),
+                            Val::Px(6.0),
+                            Val::Px(4.0),
+                            Val::Px(10.0),
+                        ),
+                        row_gap: Val::Px(4.0),
+                        ..default()
+                    },
+                    SurfaceBottomPanelContent,
+                ))
+                .with_children(|content| {
+                    // Row 1: transport + date
+                    content
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(5.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            row.spawn((
+                                Button,
+                                Node {
+                                    width: Val::Px(36.0),
+                                    height: Val::Px(28.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.22, 0.22, 0.28)),
+                                ClockButton::Reverse,
+                                HoverButton,
+                            ))
+                            .with_children(|b| {
+                                b.spawn((
+                                    Text::new("<<"),
+                                    TextFont { font_size: 13.0, ..default() },
+                                    TextColor(Color::WHITE),
+                                ));
+                            });
+
+                            row.spawn((
+                                Button,
+                                Node {
+                                    width: Val::Px(36.0),
+                                    height: Val::Px(28.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.22, 0.22, 0.28)),
+                                ClockButton::PlayPause,
+                                HoverButton,
+                            ))
+                            .with_children(|b| {
+                                b.spawn((
+                                    Text::new("||"),
+                                    TextFont { font_size: 13.0, ..default() },
+                                    TextColor(Color::WHITE),
+                                    SurfacePlayPauseText,
+                                ));
+                            });
+
+                            divider(row);
+
+                            row.spawn((
+                                Button,
+                                Node {
+                                    width: Val::Px(26.0),
+                                    height: Val::Px(28.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.22, 0.22, 0.28)),
+                                ClockButton::SpeedDown,
+                                HoverButton,
+                            ))
+                            .with_children(|b| {
+                                b.spawn((
+                                    Text::new("-"),
+                                    TextFont { font_size: 16.0, ..default() },
+                                    TextColor(Color::WHITE),
+                                ));
+                            });
+
+                            row.spawn((
+                                Text::new("10Kx"),
+                                TextFont { font_size: 12.0, ..default() },
+                                TextColor(Color::srgb(0.8, 0.9, 1.0)),
+                                Node {
+                                    width: Val::Px(54.0),
+                                    justify_content: JustifyContent::Center,
+                                    ..default()
+                                },
+                                SurfaceSpeedText,
+                            ));
+
+                            row.spawn((
+                                Button,
+                                Node {
+                                    width: Val::Px(26.0),
+                                    height: Val::Px(28.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.22, 0.22, 0.28)),
+                                ClockButton::SpeedUp,
+                                HoverButton,
+                            ))
+                            .with_children(|b| {
+                                b.spawn((
+                                    Text::new("+"),
+                                    TextFont { font_size: 16.0, ..default() },
+                                    TextColor(Color::WHITE),
+                                ));
+                            });
+
+                            divider(row);
+
+                            row.spawn((
+                                Text::new("2000-01-01  12:00:00"),
+                                TextFont { font_size: 12.0, ..default() },
+                                TextColor(Color::srgb(0.9, 0.95, 1.0)),
+                                SurfaceDateTimeText,
+                            ));
+                        });
+
+                    // Row 2: year / month / day sliders
+                    content
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(14.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            spawn_surface_slider_group(row, SliderKind::Year,  "Year");
+                            spawn_surface_slider_group(row, SliderKind::Month, "30d ");
+                            spawn_surface_slider_group(row, SliderKind::Day,   "Day ");
+                        });
+                });
+        })
+        .id();
+
+        surf_panel.ui_camera  = Some(ui_cam);
+        surf_panel.panel_root = Some(panel_root);
+    } else {
+        if let Some(cam) = surf_panel.ui_camera.take() {
+            commands.entity(cam).try_despawn();
+        }
+        if let Some(root) = surf_panel.panel_root.take() {
+            commands.entity(root).despawn_recursive();
+        }
+    }
+}
+
+pub fn surface_panel_toggle(
+    mut buttons: Query<(&Interaction, &SurfaceBottomPanelToggle), Changed<Interaction>>,
+    mut collapsed: ResMut<SurfacePanelCollapsed>,
+) {
+    for (interaction, _) in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            collapsed.0 = !collapsed.0;
+        }
+    }
+}
+
+pub fn update_surface_panel_visibility(
+    collapsed: Res<SurfacePanelCollapsed>,
+    mut content: Query<&mut Node, With<SurfaceBottomPanelContent>>,
+    mut toggle_text: Query<&mut Text, With<SurfaceBottomPanelToggleText>>,
+) {
+    if !collapsed.is_changed() { return; }
+    let display = if collapsed.0 { Display::None } else { Display::Flex };
+    for mut node in content.iter_mut() {
+        node.display = display;
+    }
+    if let Ok(mut text) = toggle_text.get_single_mut() {
+        *text = Text::new(if collapsed.0 { "v" } else { "^" });
+    }
+}
+
+/// Handles time-slider drags originating in the surface observer window.
+/// Uses SurfaceSliderTrack components (not SliderTrack) and reads cursor from
+/// the surface window rather than the primary window.
+pub fn surface_slider_interaction(
+    surface_active: Res<SurfaceWindowActive>,
+    surface_ent: Res<SurfaceWindowEntity>,
+    all_windows: Query<&Window>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    surf_tracks: Query<(&Interaction, &SurfaceSliderTrack)>,
+    mut clock: ResMut<MasterClock>,
+    mut dragging: ResMut<DraggingSurfaceTimeSlider>,
+    mut drag_active: ResMut<SliderDragActive>,
+) {
+    if !surface_active.0 || !mouse.pressed(MouseButton::Left) {
+        if dragging.0.is_some() {
+            dragging.0 = None;
+            drag_active.0 = false;
+        }
+        return;
+    }
+
+    let Some(win_entity) = surface_ent.window else { return };
+    let Ok(surf_win) = all_windows.get(win_entity) else { return };
+    let Some(cursor) = surf_win.cursor_position() else { return };
+
+    if mouse.just_pressed(MouseButton::Left) {
+        let mut hovered_kind: Option<SliderKind> = None;
+        for (interaction, track) in surf_tracks.iter() {
+            match interaction {
+                Interaction::Pressed => { dragging.0 = Some(track.0); break; }
+                Interaction::Hovered => { hovered_kind = Some(track.0); }
+                Interaction::None    => {}
+            }
+        }
+        if dragging.0.is_none() { dragging.0 = hovered_kind; }
+    }
+
+    let Some(active) = dragging.0 else { return };
+    drag_active.0 = true;
+
+    let fraction = time_slider_fraction(cursor, active, surf_win.width());
+    match active {
+        SliderKind::Year => {
+            let new_s = -YEAR_HALF_S + fraction * (2.0 * YEAR_HALF_S);
+            let day_s = clock.sim_time.seconds.rem_euclid(86_400.0);
+            let day_base = (new_s / 86_400.0).floor() * 86_400.0;
+            clock.sim_time = SimTime::from_seconds(day_base + day_s);
+        }
+        SliderKind::Month => {
+            const PERIOD_S: f64 = 30.0 * 86_400.0;
+            let period_base = (clock.sim_time.seconds / PERIOD_S).floor() * PERIOD_S;
+            let offset = (fraction * PERIOD_S).min(PERIOD_S - 1.0);
+            clock.sim_time = SimTime::from_seconds(period_base + offset);
+        }
+        SliderKind::Day => {
+            let day_base = (clock.sim_time.seconds / 86_400.0).floor() * 86_400.0;
+            let offset = (fraction * 86_400.0).min(86_399.0);
+            clock.sim_time = SimTime::from_seconds(day_base + offset);
+        }
+    }
+}
+
+pub fn update_surface_time_ui(
+    clock: Res<MasterClock>,
+    mut date_q: Query<
+        &mut Text,
+        (
+            With<SurfaceDateTimeText>,
+            Without<SurfaceSpeedText>,
+            Without<SurfacePlayPauseText>,
+            Without<SurfaceSliderValueText>,
+        ),
+    >,
+    mut speed_q: Query<
+        &mut Text,
+        (
+            With<SurfaceSpeedText>,
+            Without<SurfaceDateTimeText>,
+            Without<SurfacePlayPauseText>,
+            Without<SurfaceSliderValueText>,
+        ),
+    >,
+    mut pp_q: Query<
+        &mut Text,
+        (
+            With<SurfacePlayPauseText>,
+            Without<SurfaceDateTimeText>,
+            Without<SurfaceSpeedText>,
+            Without<SurfaceSliderValueText>,
+        ),
+    >,
+    mut fills: Query<(&SurfaceSliderFill, &mut Node)>,
+    mut value_texts: Query<
+        (&SurfaceSliderValueText, &mut Text),
+        (
+            Without<SurfaceDateTimeText>,
+            Without<SurfaceSpeedText>,
+            Without<SurfacePlayPauseText>,
+        ),
+    >,
+) {
+    if let Ok(mut text) = date_q.get_single_mut() {
+        let d = sim_time_to_date(clock.sim_time);
+        *text = Text::new(format!(
+            "{:04}-{:02}-{:02}  {:02}:{:02}:{:02}",
+            d.year, d.month, d.day, d.hour, d.minute, d.second as u32
+        ));
+    }
+
+    if let Ok(mut text) = speed_q.get_single_mut() {
+        let sp = clock.speed;
+        let sp_str = if sp >= 1_000_000.0 {
+            format!("{:.0}Mx", sp / 1_000_000.0)
+        } else if sp >= 1_000.0 {
+            format!("{:.0}Kx", sp / 1_000.0)
+        } else {
+            format!("{:.0}x", sp)
+        };
+        let prefix = if !clock.playing {
+            "|| "
+        } else if clock.direction < 0.0 {
+            "<< "
+        } else {
+            ""
+        };
+        *text = Text::new(format!("{}{}", prefix, sp_str));
+    }
+
+    if let Ok(mut text) = pp_q.get_single_mut() {
+        *text = Text::new(if clock.playing { "||" } else { "|>" });
+    }
+
+    let sim_s = clock.sim_time.seconds;
+    let year_frac  = ((sim_s + YEAR_HALF_S) / (2.0 * YEAR_HALF_S)).clamp(0.0, 1.0) as f32;
+    let month_frac = (sim_s.rem_euclid(30.0 * 86_400.0) / (30.0 * 86_400.0)) as f32;
+    let day_frac   = (sim_s.rem_euclid(86_400.0) / 86_400.0) as f32;
+
+    for (fill, mut node) in fills.iter_mut() {
+        match fill.0 {
+            SliderKind::Year  => node.width = Val::Percent(year_frac  * 100.0),
+            SliderKind::Month => node.width = Val::Percent(month_frac * 100.0),
+            SliderKind::Day   => node.width = Val::Percent(day_frac   * 100.0),
+        }
+    }
+
+    let d = sim_time_to_date(clock.sim_time);
+    let month_day = (sim_s.rem_euclid(30.0 * 86_400.0) / 86_400.0).floor() as u32 + 1;
+    for (val_label, mut text) in value_texts.iter_mut() {
+        match val_label.0 {
+            SliderKind::Year  => *text = Text::new(format!("{:4}", d.year)),
+            SliderKind::Month => *text = Text::new(format!("D{:2}", month_day)),
+            SliderKind::Day   => *text = Text::new(format!("{:02}:{:02}", d.hour, d.minute)),
+        }
+    }
 }

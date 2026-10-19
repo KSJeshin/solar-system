@@ -25,7 +25,10 @@ use time::{
     slider_interaction, spawn_time_ui, spawn_tooltip, tooltip_system,
     update_bottom_panel_visibility, update_time_ui,
     rot_body_button_system, rot_degree_slider_interaction, update_rot_degree_ui,
+    manage_surface_panel, surface_panel_toggle, update_surface_panel_visibility,
+    surface_slider_interaction, update_surface_time_ui,
     BottomPanelCollapsed, DraggingTimeSlider, DraggingRotDegree, SelectedRotBody,
+    SurfacePanelCollapsed, SurfacePanelEntities, DraggingSurfaceTimeSlider,
 };
 
 pub struct UiPlugin;
@@ -44,6 +47,9 @@ impl Plugin for UiPlugin {
             .init_resource::<DraggingObserverSlider>()
             .init_resource::<DraggingCustomDist>()
             .init_resource::<DraggingExperimentSlider>()
+            .init_resource::<SurfacePanelCollapsed>()
+            .init_resource::<SurfacePanelEntities>()
+            .init_resource::<DraggingSurfaceTimeSlider>()
             .add_systems(Startup, (spawn_time_ui, spawn_control_panel, spawn_tooltip, spawn_surface_notification))
             .add_systems(
                 Update,
@@ -115,6 +121,20 @@ impl Plugin for UiPlugin {
                 ),
             )
             .add_systems(Update, save_load_button_system)
-            .add_systems(Update, surface_notification_system);
+            .add_systems(Update, surface_notification_system)
+            .add_systems(
+                Update,
+                manage_surface_panel
+                    .after(crate::camera::input::manage_surface_window),
+            )
+            .add_systems(
+                Update,
+                (
+                    surface_panel_toggle,
+                    update_surface_panel_visibility.after(surface_panel_toggle),
+                    surface_slider_interaction,
+                    update_surface_time_ui,
+                ),
+            );
     }
 }
