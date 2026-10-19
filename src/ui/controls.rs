@@ -1,4 +1,5 @@
 use bevy::ecs::system::SystemParam;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::time::constants::AU_M;
@@ -16,7 +17,11 @@ use crate::rendering::orientation::{
 };
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN, CustomMoonDistFactor, DisplayScaleMode};
 use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
-use crate::learning::{spawn_learn_tab_content, ScenarioRegistry};
+use crate::astronomy::time::{sim_time_to_date, SimTime};
+use crate::camera::controller::OrbitCamera;
+use crate::learning::{spawn_learn_tab_content, ScenarioCmd, ScenarioController, ScenarioRegistry};
+use crate::simulation::clock::MasterClock;
+use crate::experiment::{ExperimentOverrides, DEFAULT_ECC, DEFAULT_INCL_DEG, DEFAULT_TILT_DEG};
 use super::time::TooltipText;
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -33,6 +38,7 @@ pub enum ActiveControlTab {
     Info,
     Help,
     Learn,
+    Experiment,
 }
 
 // ── Marker components ─────────────────────────────────────────────────────────
@@ -54,6 +60,7 @@ pub enum ControlTab {
     Info,
     Help,
     Learn,
+    Experiment,
 }
 
 #[derive(Component)]
@@ -130,21 +137,49 @@ pub struct BodySizeFill(pub BodySizeSlider);
 /// Tags a text node in the Info tab that shows a dynamic value.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum InfoValue {
+    // Date & Time
+    SimDate,
+    TimeSpeed,
+    // Simulation
+    ModelKindDisplay,
+    ScaleModeDisplay,
+    ExperimentStatus,
+    // Earth
+    EarthOrbAngle,
+    AxialTilt,
+    // Moon
+    MoonOrbAngle,
+    // Moon Phase
     PhaseName,
     Illuminated,
     Elongation,
+    // Distances
     EarthSunMkm,
     EarthSunAu,
     EarthMoonKm,
+    // Observer
     ObserverLatDisplay,
     ObserverLonDisplay,
     SunAlt,
     SunAz,
     MoonAlt,
     MoonAz,
+    // Eclipse
     EclipseKindDisplay,
     EclipseMagnitude,
 }
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum ResetKind {
+    View,
+    Time,
+    Scenario,
+    Experiment,
+    All,
+}
+
+#[derive(Component)]
+pub struct ResetButton(pub ResetKind);
 
 /// Button to switch between Orbit and SurfaceObserver camera modes.
 #[derive(Component, Clone, Copy, PartialEq)]
@@ -186,6 +221,26 @@ pub struct CustomDistLabel;
 
 #[derive(Resource, Default)]
 pub struct DraggingCustomDist(pub bool);
+
+// ── Experiment tab ─────────────────────────────────────────────────────────────
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum ExperimentSlider { Tilt, Inclination, Eccentricity }
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct ExperimentSliderFill(pub ExperimentSlider);
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct ExperimentSliderLabel(pub ExperimentSlider);
+
+#[derive(Component)]
+pub struct ExperimentResetButton;
+
+#[derive(Resource, Default)]
+pub struct DraggingExperimentSlider(pub Option<ExperimentSlider>);
+
+#[derive(Component)]
+pub struct HelpScrollPane;
 
 // ── Colors ─────────────────────────────────────────────────────────────────────
 
@@ -243,7 +298,7 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                     Node {
                         // Row: tab column (left) + content area (right)
                         flex_direction: FlexDirection::Row,
-                        width: Val::Px(240.0),
+                        width: Val::Px(260.0),
                         ..default()
                     },
                     BackgroundColor(bg_panel()),
@@ -264,6 +319,7 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                             spawn_tab_button(tabs, ControlTab::Info,    "Info",  false);
                             spawn_tab_button(tabs, ControlTab::Help,    "Help",  false);
                             spawn_tab_button(tabs, ControlTab::Learn,   "Learn", false);
+                            spawn_tab_button(tabs, ControlTab::Experiment, "Exp.", false);
                         });
 
                     // ── Content area ──────────────────────────────────────────
@@ -452,6 +508,7 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                                 TabContent(ControlTab::Controls),
                             ))
                             .with_children(|c| {
+                                spawn_reset_section(c);
                                 spawn_controls_ref(c);
                             });
 
@@ -467,6 +524,18 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                                 TabContent(ControlTab::Info),
                             ))
                             .with_children(|c| {
+                                spawn_info_section_header(c, "Date & Time");
+                                spawn_info_row(c, "Date",    InfoValue::SimDate);
+                                spawn_info_row(c, "Speed",   InfoValue::TimeSpeed);
+                                spawn_info_section_header(c, "Simulation");
+                                spawn_info_row(c, "Model",   InfoValue::ModelKindDisplay);
+                                spawn_info_row(c, "Scale",   InfoValue::ScaleModeDisplay);
+                                spawn_info_row(c, "Exp.",    InfoValue::ExperimentStatus);
+                                spawn_info_section_header(c, "Earth");
+                                spawn_info_row(c, "Orb. lon",  InfoValue::EarthOrbAngle);
+                                spawn_info_row(c, "Tilt",      InfoValue::AxialTilt);
+                                spawn_info_section_header(c, "Moon");
+                                spawn_info_row(c, "Orb. lon",  InfoValue::MoonOrbAngle);
                                 spawn_info_section_header(c, "Moon Phase");
                                 spawn_info_row(c, "Phase",    InfoValue::PhaseName);
                                 spawn_info_row(c, "Illum.",   InfoValue::Illuminated);
@@ -495,15 +564,41 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                             area.spawn((
                                 Node {
                                     flex_direction: FlexDirection::Column,
-                                    padding: UiRect::all(Val::Px(8.0)),
-                                    row_gap: Val::Px(5.0),
                                     display: Display::None,
                                     ..default()
                                 },
                                 TabContent(ControlTab::Help),
                             ))
                             .with_children(|c| {
-                                spawn_help_content(c);
+                                // Scroll viewport — bare node, just clips and scrolls.
+                                c.spawn((
+                                    Node {
+                                        overflow: Overflow::scroll_y(),
+                                        height: Val::Vh(70.0),
+                                        ..default()
+                                    },
+                                    ScrollPosition::default(),
+                                    Interaction::default(),
+                                    HelpScrollPane,
+                                ))
+                                .with_children(|scroll| {
+                                    // Content wrapper — carries padding/gap so they
+                                    // scroll with the content instead of clipping it.
+                                    scroll.spawn(Node {
+                                        flex_direction: FlexDirection::Column,
+                                        padding: UiRect {
+                                            top:    Val::Px(8.0),
+                                            left:   Val::Px(8.0),
+                                            right:  Val::Px(14.0),
+                                            bottom: Val::Px(48.0),
+                                        },
+                                        row_gap: Val::Px(5.0),
+                                        ..default()
+                                    })
+                                    .with_children(|inner| {
+                                        spawn_help_content(inner);
+                                    });
+                                });
                             });
 
                             // Learn tab (hidden initially)
@@ -519,6 +614,21 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                             ))
                             .with_children(|c| {
                                 spawn_learn_tab_content(c, &registry);
+                            });
+
+                            // Experiment tab (hidden initially)
+                            area.spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    padding: UiRect::all(Val::Px(8.0)),
+                                    row_gap: Val::Px(8.0),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                TabContent(ControlTab::Experiment),
+                            ))
+                            .with_children(|c| {
+                                spawn_experiment_tab_content(c);
                             });
                         });
                 });
@@ -978,6 +1088,54 @@ fn spawn_custom_dist_row(parent: &mut ChildBuilder) {
         });
 }
 
+fn spawn_reset_section(parent: &mut ChildBuilder) {
+    let head_color = Color::srgb(0.78, 0.82, 1.0);
+
+    parent.spawn((
+        Text::new("Resets"),
+        TextFont { font_size: 10.0, ..default() },
+        TextColor(head_color),
+    ));
+
+    let resets: &[(&str, ResetKind, &str)] = &[
+        ("Reset View",       ResetKind::View,       "Camera back to default oblique view"),
+        ("Reset Time",       ResetKind::Time,       "Jump back to J2000 epoch, paused"),
+        ("Reset Scenario",   ResetKind::Scenario,   "Exit current learning scenario"),
+        ("Reset Experiment", ResetKind::Experiment, "Restore all physical parameters"),
+        ("Reset All",        ResetKind::All,        "View + Time + Scenario + Experiment"),
+    ];
+
+    for (label, kind, tooltip) in resets {
+        parent
+            .spawn((
+                Button,
+                Node {
+                    padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                    margin: UiRect::top(Val::Px(2.0)),
+                    width: Val::Percent(100.0),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.18, 0.20, 0.32)),
+                ResetButton(*kind),
+                TooltipText(tooltip),
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    Text::new(*label),
+                    TextFont { font_size: 10.0, ..default() },
+                    TextColor(Color::srgb(0.80, 0.84, 1.0)),
+                ));
+            });
+    }
+
+    // Separator before keyboard reference
+    parent.spawn(Node {
+        height: Val::Px(8.0),
+        ..default()
+    });
+}
+
 fn spawn_controls_ref(parent: &mut ChildBuilder) {
     let head_color = Color::srgb(0.78, 0.82, 1.0);
     let text_color = Color::srgb(0.58, 0.62, 0.76);
@@ -1034,68 +1192,120 @@ fn spawn_controls_ref(parent: &mut ChildBuilder) {
 }
 
 fn spawn_help_content(parent: &mut ChildBuilder) {
-    let head_color = Color::srgb(0.78, 0.82, 1.0);
-    let text_color = Color::srgb(0.58, 0.62, 0.76);
+    // section header: cyan-tinted, uppercase feel via font size bump
+    let sec_color  = Color::srgb(0.45, 0.85, 0.92);
+    // term: bright blue-white
+    let term_color = Color::srgb(0.82, 0.86, 1.0);
+    // description: dim grey-blue
+    let desc_color = Color::srgb(0.52, 0.56, 0.70);
 
-    let entries: &[(&str, &str, bool)] = &[
-        ("Scale Modes",    "",                                           true),
-        ("Edu",            "40x Moon dist, sizes inflated",              false),
-        ("True",           "Physical scale - bodies are tiny dots",      false),
-        ("Custom",         "Drag slider to set Moon dist factor",        false),
-        ("Camera Follow",  "",                                           true),
-        ("Sun/Earth/Moon", "Lock orbit cam to that body",                false),
-        ("Free",           "Pan enabled (default)",                      false),
-        ("Season Jumps",   "",                                           true),
-        ("VE/SS/AE/WS",    "Jump to equinoxes and solstices",            false),
-        ("Eclipse Jumps",  "",                                           true),
-        ("SE / LE",        "Scan up to 1 yr forward for eclipse",        false),
-        ("Surface View",   "",                                           true),
-        ("Enter",          "Body tab > Camera > Surface",                false),
-        ("Look around",    "Left drag",                                  false),
-        ("Zoom FOV",       "Scroll",                                     false),
-        ("Shortcuts",      "N E S W Z T M",                             false),
-        ("Moon Phases",    "",                                           true),
-        ("Illumination",   "Computed from Sun direction each frame",     false),
-        ("Libration",      "Moon wobble in Elliptic model (toggle)",     false),
-        ("Eclipses",       "",                                           true),
-        ("Shadows toggle", "View tab > Eclip.Shd",                      false),
-        ("Total solar",    "Moon fully covers Sun",                      false),
-        ("Annular",        "Moon too far - ring of Sun visible",         false),
-        ("Lunar",          "Earth shadow falls on Moon",                 false),
-        ("Body Sizes",     "",                                           true),
-        ("Sliders",        "0.2x - 2.0x (ignored in True scale)",        false),
+    // (section_header, &[(term, description)])
+    let sections: &[(&str, &[(&str, &str)])] = &[
+        ("SCALE MODES", &[
+            ("Educational",
+             "40x Moon distance, body sizes inflated for visibility"),
+            ("True Scale",
+             "Physical distances - bodies become tiny dots"),
+            ("Custom Scale",
+             "Drag slider to set Moon distance factor"),
+        ]),
+        ("CAMERA FOLLOW", &[
+            ("Sun / Earth / Moon",
+             "Lock orbit camera to that body"),
+            ("Free",
+             "Pan enabled, no locked target (default)"),
+        ]),
+        ("SEASON QUICK JUMPS", &[
+            ("VE / SS / AE / WS buttons",
+             "Jump forward to vernal equinox, summer solstice, autumnal equinox, or winter solstice"),
+        ]),
+        ("ECLIPSE QUICK JUMPS", &[
+            ("SE / LE buttons",
+             "Scan up to 1 year forward to find the next solar or lunar eclipse"),
+        ]),
+        ("SURFACE VIEW", &[
+            ("Enter surface mode",
+             "Body tab > Camera section > Surface button"),
+            ("Look around",
+             "Left drag"),
+            ("Zoom field of view",
+             "Scroll wheel"),
+            ("Compass shortcuts",
+             "N  E  S  W  Z  T  M"),
+        ]),
+        ("MOON PHASES", &[
+            ("Illumination",
+             "Computed geometrically from Sun direction each frame - not a texture swap"),
+            ("Libration",
+             "Moon wobble visible in Realistic model - toggle in View tab"),
+        ]),
+        ("ECLIPSES", &[
+            ("Shadow cones",
+             "Enable in View tab > Eclipse Shadows toggle"),
+            ("Total solar",
+             "Moon fully covers the Sun disk"),
+            ("Annular solar",
+             "Moon too far - ring of Sun remains visible"),
+            ("Lunar",
+             "Earth shadow falls on the Moon"),
+        ]),
+        ("BODY SIZES", &[
+            ("Sun / Earth / Moon sliders",
+             "0.2x to 2.0x visual scale - ignored in True Scale mode"),
+        ]),
+        ("EXPERIMENT MODE", &[
+            ("Axial tilt slider",
+             "Override Earth obliquity from 0 to 90 degrees"),
+            ("Moon inclination slider",
+             "Override lunar orbital plane tilt from 0 to 20 degrees"),
+            ("Eccentricity slider",
+             "Override Earth orbit eccentricity from 0 to 0.5"),
+            ("Reset to Actual",
+             "Restore all parameters to their physical values"),
+        ]),
     ];
 
-    for (key, val, is_header) in entries {
-        if *is_header {
-            parent.spawn((
-                Text::new(*key),
+    for (section, entries) in sections {
+        // section header — top margin after first section for breathing room
+        parent.spawn((
+            Node {
+                margin: UiRect::top(Val::Px(8.0)),
+                ..default()
+            },
+        )).with_children(|s| {
+            s.spawn((
+                Text::new(*section),
                 TextFont { font_size: 10.0, ..default() },
-                TextColor(head_color),
+                TextColor(sec_color),
             ));
-        } else {
-            parent
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    column_gap: Val::Px(4.0),
+        });
+
+        for (term, desc) in *entries {
+            // term line
+            parent.spawn((
+                Text::new(*term),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(term_color),
+                Node {
+                    margin: UiRect { left: Val::Px(6.0), top: Val::Px(3.0), ..default() },
+                    width: Val::Percent(100.0),
                     ..default()
-                })
-                .with_children(|row| {
-                    row.spawn((
-                        Text::new(*key),
-                        TextFont { font_size: 9.5, ..default() },
-                        TextColor(head_color),
-                        Node { flex_shrink: 0.0, ..default() },
-                    ));
-                    row.spawn((
-                        Text::new(*val),
-                        TextFont { font_size: 9.0, ..default() },
-                        TextColor(text_color),
-                    ));
-                });
+                },
+            ));
+            // description line, indented further
+            parent.spawn((
+                Text::new(*desc),
+                TextFont { font_size: 9.0, ..default() },
+                TextColor(desc_color),
+                Node {
+                    margin: UiRect { left: Val::Px(12.0), bottom: Val::Px(1.0), ..default() },
+                    width: Val::Percent(100.0),
+                    ..default()
+                },
+            ));
         }
     }
+
 }
 
 fn spawn_info_section_header(parent: &mut ChildBuilder, title: &str) {
@@ -1195,8 +1405,8 @@ pub fn update_control_panel_visibility(
         // "<" = collapse (panel visible), ">" = expand (panel hidden)
         *text = Text::new(if collapsed.0 { ">" } else { "<" });
     }
-    // 16 px toggle strip only when collapsed; 240 content + 16 strip when open.
-    right_panel_px.0 = if collapsed.0 { 16.0 } else { 256.0 };
+    // 16 px toggle strip only when collapsed; 260 content + 16 strip when open.
+    right_panel_px.0 = if collapsed.0 { 16.0 } else { 276.0 };
 }
 
 pub fn tab_button_system(
@@ -1206,12 +1416,13 @@ pub fn tab_button_system(
     for (interaction, btn) in buttons.iter_mut() {
         if *interaction == Interaction::Pressed {
             *active = match btn.0 {
-                ControlTab::View     => ActiveControlTab::View,
-                ControlTab::Bodies   => ActiveControlTab::Bodies,
-                ControlTab::Controls => ActiveControlTab::Controls,
-                ControlTab::Info     => ActiveControlTab::Info,
-                ControlTab::Help     => ActiveControlTab::Help,
-                ControlTab::Learn    => ActiveControlTab::Learn,
+                ControlTab::View       => ActiveControlTab::View,
+                ControlTab::Bodies     => ActiveControlTab::Bodies,
+                ControlTab::Controls   => ActiveControlTab::Controls,
+                ControlTab::Info       => ActiveControlTab::Info,
+                ControlTab::Help       => ActiveControlTab::Help,
+                ControlTab::Learn      => ActiveControlTab::Learn,
+                ControlTab::Experiment => ActiveControlTab::Experiment,
             };
         }
     }
@@ -1227,24 +1438,26 @@ pub fn update_tab_display(
     }
     for (btn, mut bg) in tab_btns.iter_mut() {
         let is_active = match (btn.0, *active) {
-            (ControlTab::View,     ActiveControlTab::View)     => true,
-            (ControlTab::Bodies,   ActiveControlTab::Bodies)   => true,
-            (ControlTab::Controls, ActiveControlTab::Controls) => true,
-            (ControlTab::Info,     ActiveControlTab::Info)     => true,
-            (ControlTab::Help,     ActiveControlTab::Help)     => true,
-            (ControlTab::Learn,    ActiveControlTab::Learn)    => true,
+            (ControlTab::View,       ActiveControlTab::View)       => true,
+            (ControlTab::Bodies,     ActiveControlTab::Bodies)     => true,
+            (ControlTab::Controls,   ActiveControlTab::Controls)   => true,
+            (ControlTab::Info,       ActiveControlTab::Info)       => true,
+            (ControlTab::Help,       ActiveControlTab::Help)       => true,
+            (ControlTab::Learn,      ActiveControlTab::Learn)      => true,
+            (ControlTab::Experiment, ActiveControlTab::Experiment) => true,
             _ => false,
         };
         *bg = BackgroundColor(if is_active { bg_tab_active() } else { bg_tab_inactive() });
     }
     for (content, mut node) in tab_content.iter_mut() {
         let visible = match (content.0, *active) {
-            (ControlTab::View,     ActiveControlTab::View)     => true,
-            (ControlTab::Bodies,   ActiveControlTab::Bodies)   => true,
-            (ControlTab::Controls, ActiveControlTab::Controls) => true,
-            (ControlTab::Info,     ActiveControlTab::Info)     => true,
-            (ControlTab::Help,     ActiveControlTab::Help)     => true,
-            (ControlTab::Learn,    ActiveControlTab::Learn)    => true,
+            (ControlTab::View,       ActiveControlTab::View)       => true,
+            (ControlTab::Bodies,     ActiveControlTab::Bodies)     => true,
+            (ControlTab::Controls,   ActiveControlTab::Controls)   => true,
+            (ControlTab::Info,       ActiveControlTab::Info)       => true,
+            (ControlTab::Help,       ActiveControlTab::Help)       => true,
+            (ControlTab::Learn,      ActiveControlTab::Learn)      => true,
+            (ControlTab::Experiment, ActiveControlTab::Experiment) => true,
             _ => false,
         };
         node.display = if visible { Display::Flex } else { Display::None };
@@ -1652,32 +1865,80 @@ pub fn update_info_display(
     obs: Res<ObserverAltAz>,
     lat_deg: Res<ObserverLatDeg>,
     lon_deg: Res<ObserverLonDeg>,
+    clock: Res<MasterClock>,
+    model_kind: Res<SimModelKind>,
+    scale_mode: Res<DisplayScaleMode>,
+    custom_dist: Res<CustomMoonDistFactor>,
+    overrides: Res<ExperimentOverrides>,
+    sim_state: Res<crate::simulation::state::CurrentSimState>,
     mut fields: Query<(&InfoValue, &mut Text)>,
 ) {
     let d = &moon_phase.0;
     let e = &eclipse.0;
+
+    let date = sim_time_to_date(clock.sim_time);
+    let months = ["Jan","Feb","Mar","Apr","May","Jun",
+                  "Jul","Aug","Sep","Oct","Nov","Dec"];
+    let month_str = months.get(date.month.saturating_sub(1) as usize).unwrap_or(&"???");
+    let date_str  = format!("{} {} {}", date.day, month_str, date.year);
+
+    let speed_str = {
+        let s = clock.speed.abs();
+        if s < 120.0          { format!("{:.0} s/s", s) }
+        else if s < 7_200.0   { format!("{:.1} min/s", s / 60.0) }
+        else if s < 172_800.0 { format!("{:.1} hr/s", s / 3_600.0) }
+        else                  { format!("{:.1} d/s", s / 86_400.0) }
+    };
+
+    let earth_pos = sim_state.0.earth.position_m;
+    let moon_rel  = sim_state.0.moon.position_m - earth_pos;
+    let earth_lon = earth_pos.y.atan2(earth_pos.x).to_degrees().rem_euclid(360.0);
+    let moon_lon  = moon_rel.y.atan2(moon_rel.x).to_degrees().rem_euclid(360.0);
+
     for (kind, mut text) in fields.iter_mut() {
         *text = Text::new(match kind {
-            InfoValue::PhaseName           => d.phase.name().to_string(),
-            InfoValue::Illuminated         => format!("{:.1}%", d.illuminated_fraction * 100.0),
-            InfoValue::Elongation          => format!("{:.1} deg", d.elongation_deg),
-            InfoValue::EarthSunMkm         => format!("{:.1} Mkm", d.earth_sun_dist_m / 1.0e9),
-            InfoValue::EarthSunAu          => format!("{:.4} AU", d.earth_sun_dist_m / AU_M),
-            InfoValue::EarthMoonKm         => format!("{:.0} km", d.earth_moon_dist_m / 1000.0),
-            InfoValue::ObserverLatDisplay  => format!("{:.1} N", lat_deg.0),
-            InfoValue::ObserverLonDisplay  => format!("{:.1} E", lon_deg.0),
-            InfoValue::SunAlt              => format!("{:.1} deg", obs.sun_alt_deg),
-            InfoValue::SunAz               => format!("{:.1} deg", obs.sun_az_deg),
-            InfoValue::MoonAlt             => format!("{:.1} deg", obs.moon_alt_deg),
-            InfoValue::MoonAz              => format!("{:.1} deg", obs.moon_az_deg),
-            InfoValue::EclipseKindDisplay  => e.kind.name().to_string(),
-            InfoValue::EclipseMagnitude    => {
+            // Date & Time
+            InfoValue::SimDate   => date_str.clone(),
+            InfoValue::TimeSpeed => speed_str.clone(),
+            // Simulation
+            InfoValue::ModelKindDisplay => match *model_kind {
+                SimModelKind::Learning  => "Learning".to_string(),
+                SimModelKind::Realistic => "Realistic".to_string(),
+            },
+            InfoValue::ScaleModeDisplay => match *scale_mode {
+                DisplayScaleMode::Educational => "Educational".to_string(),
+                DisplayScaleMode::True        => "True".to_string(),
+                DisplayScaleMode::Custom      => format!("Custom {:.0}x", custom_dist.0),
+            },
+            InfoValue::ExperimentStatus => {
+                if overrides.is_active() { "Active".to_string() } else { "Off".to_string() }
+            }
+            // Earth
+            InfoValue::EarthOrbAngle => format!("{:.1} deg", earth_lon),
+            InfoValue::AxialTilt     => format!("{:.1} deg", overrides.axial_tilt_deg),
+            // Moon
+            InfoValue::MoonOrbAngle  => format!("{:.1} deg", moon_lon),
+            // Moon Phase
+            InfoValue::PhaseName   => d.phase.name().to_string(),
+            InfoValue::Illuminated => format!("{:.1}%", d.illuminated_fraction * 100.0),
+            InfoValue::Elongation  => format!("{:.1} deg", d.elongation_deg),
+            // Distances
+            InfoValue::EarthSunMkm  => format!("{:.1} Mkm", d.earth_sun_dist_m / 1.0e9),
+            InfoValue::EarthSunAu   => format!("{:.4} AU", d.earth_sun_dist_m / AU_M),
+            InfoValue::EarthMoonKm  => format!("{:.0} km", d.earth_moon_dist_m / 1000.0),
+            // Observer
+            InfoValue::ObserverLatDisplay => format!("{:.1} N", lat_deg.0),
+            InfoValue::ObserverLonDisplay => format!("{:.1} E", lon_deg.0),
+            InfoValue::SunAlt  => format!("{:.1} deg", obs.sun_alt_deg),
+            InfoValue::SunAz   => format!("{:.1} deg", obs.sun_az_deg),
+            InfoValue::MoonAlt => format!("{:.1} deg", obs.moon_alt_deg),
+            InfoValue::MoonAz  => format!("{:.1} deg", obs.moon_az_deg),
+            // Eclipse
+            InfoValue::EclipseKindDisplay => e.kind.name().to_string(),
+            InfoValue::EclipseMagnitude   => {
                 use crate::astronomy::eclipse::EclipseKind;
-                if e.kind == EclipseKind::None {
-                    "-".to_string()
-                } else {
-                    format!("{:.2}", e.magnitude)
-                }
+                if e.kind == EclipseKind::None { "-".to_string() }
+                else { format!("{:.2}", e.magnitude) }
             }
         });
     }
@@ -1867,5 +2128,290 @@ pub fn update_custom_dist_ui(
     }
     for mut text in labels.iter_mut() {
         *text = Text::new(format!("{:.0}x", custom_dist.0));
+    }
+}
+
+// ── Experiment tab ────────────────────────────────────────────────────────────
+
+fn spawn_experiment_tab_content(parent: &mut ChildBuilder) {
+    let head_col  = Color::srgba(0.55, 0.55, 0.68, 0.9);
+    let text_col  = Color::srgb(0.85, 0.88, 1.0);
+    let dim_col   = Color::srgb(0.62, 0.66, 0.82);
+    let actual_col = Color::srgb(0.50, 0.80, 0.55);
+
+    parent.spawn((
+        Text::new("Override physical parameters."),
+        TextFont { font_size: 9.5, ..default() },
+        TextColor(dim_col),
+        Node { width: Val::Percent(100.0), ..default() },
+    ));
+    parent.spawn((
+        Text::new("Banner shows when active."),
+        TextFont { font_size: 9.5, ..default() },
+        TextColor(dim_col),
+        Node { width: Val::Percent(100.0), ..default() },
+    ));
+
+    // ── Axial Tilt ──────────────────────────────────────────────────────────
+    spawn_experiment_row(
+        parent, "Axial Tilt",
+        &format!("Actual: {:.2}", DEFAULT_TILT_DEG),
+        ExperimentSlider::Tilt,
+        (DEFAULT_TILT_DEG / 90.0) as f32,
+        &format!("{:.1} deg", DEFAULT_TILT_DEG),
+        text_col, head_col, actual_col,
+    );
+
+    // ── Moon Inclination ────────────────────────────────────────────────────
+    spawn_experiment_row(
+        parent, "Moon Incl.",
+        &format!("Actual: {:.2}", DEFAULT_INCL_DEG),
+        ExperimentSlider::Inclination,
+        (DEFAULT_INCL_DEG / 20.0) as f32,
+        &format!("{:.2} deg", DEFAULT_INCL_DEG),
+        text_col, head_col, actual_col,
+    );
+
+    // ── Eccentricity ────────────────────────────────────────────────────────
+    spawn_experiment_row(
+        parent, "Eccentricity",
+        &format!("Actual: {:.4}", DEFAULT_ECC),
+        ExperimentSlider::Eccentricity,
+        (DEFAULT_ECC / 0.5) as f32,
+        &format!("{:.4}", DEFAULT_ECC),
+        text_col, head_col, actual_col,
+    );
+
+    // ── Reset button ────────────────────────────────────────────────────────
+    parent.spawn((
+        Button,
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Px(22.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            margin: UiRect::top(Val::Px(4.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgb(0.35, 0.18, 0.18)),
+        ExperimentResetButton,
+        TooltipText("Reset all parameters to their physical values"),
+    ))
+    .with_children(|b| {
+        b.spawn((
+            Text::new("Reset to Actual"),
+            TextFont { font_size: 10.0, ..default() },
+            TextColor(Color::srgb(1.0, 0.72, 0.72)),
+        ));
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_experiment_row(
+    parent: &mut ChildBuilder,
+    label: &str,
+    actual_str: &str,
+    slider_kind: ExperimentSlider,
+    initial_frac: f32,
+    initial_val_str: &str,
+    text_col: Color,
+    head_col: Color,
+    actual_col: Color,
+) {
+    // Label row: name + actual value
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Text::new(label),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(head_col),
+            ));
+            row.spawn((
+                Text::new(actual_str),
+                TextFont { font_size: 9.0, ..default() },
+                TextColor(actual_col),
+            ));
+        });
+
+    // Current value label
+    parent.spawn((
+        Text::new(initial_val_str),
+        TextFont { font_size: 9.5, ..default() },
+        TextColor(text_col),
+        ExperimentSliderLabel(slider_kind),
+    ));
+
+    // Slider track
+    parent
+        .spawn((
+            Button,
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Px(10.0),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(bg_slider()),
+            slider_kind,
+        ))
+        .with_children(|track| {
+            track.spawn((
+                Node {
+                    width: Val::Percent(initial_frac * 100.0),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(bg_slider_fill()),
+                ExperimentSliderFill(slider_kind),
+            ));
+        });
+}
+
+pub fn experiment_slider_interaction(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    sliders: Query<(&Interaction, &ExperimentSlider)>,
+    mut overrides: ResMut<ExperimentOverrides>,
+    mut dragging: ResMut<DraggingExperimentSlider>,
+    mut drag_active: ResMut<SliderDragActive>,
+) {
+    if !mouse.pressed(MouseButton::Left) {
+        dragging.0 = None;
+        drag_active.0 = false;
+        return;
+    }
+
+    let Ok(window) = windows.get_single() else { return };
+    let Some(cursor) = window.cursor_position() else { return };
+
+    if mouse.just_pressed(MouseButton::Left) {
+        dragging.0 = None;
+        for (interaction, kind) in sliders.iter() {
+            if matches!(interaction, Interaction::Pressed) {
+                dragging.0 = Some(*kind);
+                break;
+            }
+        }
+    }
+
+    let Some(active) = dragging.0 else { return };
+    drag_active.0 = true;
+
+    let frac = right_panel_slider_fraction(cursor, window.width()) as f64;
+    match active {
+        ExperimentSlider::Tilt        => overrides.axial_tilt_deg       = frac * 90.0,
+        ExperimentSlider::Inclination => overrides.moon_inclination_deg = frac * 20.0,
+        ExperimentSlider::Eccentricity => overrides.eccentricity        = frac * 0.5,
+    }
+}
+
+pub fn update_experiment_slider_ui(
+    overrides: Res<ExperimentOverrides>,
+    mut fills:  Query<(&ExperimentSliderFill, &mut Node)>,
+    mut labels: Query<(&ExperimentSliderLabel, &mut Text)>,
+) {
+    if !overrides.is_changed() { return; }
+    for (fill, mut node) in fills.iter_mut() {
+        let frac = match fill.0 {
+            ExperimentSlider::Tilt         => (overrides.axial_tilt_deg / 90.0).clamp(0.0, 1.0),
+            ExperimentSlider::Inclination  => (overrides.moon_inclination_deg / 20.0).clamp(0.0, 1.0),
+            ExperimentSlider::Eccentricity => (overrides.eccentricity / 0.5).clamp(0.0, 1.0),
+        } as f32;
+        node.width = Val::Percent(frac * 100.0);
+    }
+    for (label, mut text) in labels.iter_mut() {
+        *text = Text::new(match label.0 {
+            ExperimentSlider::Tilt         => format!("{:.1} deg", overrides.axial_tilt_deg),
+            ExperimentSlider::Inclination  => format!("{:.2} deg", overrides.moon_inclination_deg),
+            ExperimentSlider::Eccentricity => format!("{:.4}", overrides.eccentricity),
+        });
+    }
+}
+
+pub fn experiment_reset_button_system(
+    mut buttons: Query<&Interaction, (With<ExperimentResetButton>, Changed<Interaction>)>,
+    mut overrides: ResMut<ExperimentOverrides>,
+) {
+    for interaction in buttons.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            overrides.reset();
+        }
+    }
+}
+
+pub fn help_scroll_system(
+    mut scroll_events: EventReader<MouseWheel>,
+    hovered: Query<&Interaction, With<HelpScrollPane>>,
+    mut scroll_pos: Query<&mut ScrollPosition, With<HelpScrollPane>>,
+) {
+    let is_hovered = hovered
+        .iter()
+        .any(|i| matches!(i, Interaction::Hovered | Interaction::Pressed));
+    if !is_hovered {
+        return;
+    }
+    let delta: f32 = scroll_events
+        .read()
+        .map(|e| match e.unit {
+            MouseScrollUnit::Line  => e.y * 20.0,
+            MouseScrollUnit::Pixel => e.y,
+        })
+        .sum();
+    if delta == 0.0 {
+        return;
+    }
+    if let Ok(mut pos) = scroll_pos.get_single_mut() {
+        pos.offset_y = (pos.offset_y - delta).max(0.0);
+    }
+}
+
+pub fn reset_button_system(
+    mut buttons: Query<(&Interaction, &ResetButton), Changed<Interaction>>,
+    mut orbit_cam: ResMut<OrbitCamera>,
+    mut cam_mode: ResMut<CameraMode>,
+    mut follow: ResMut<CameraFollowTarget>,
+    mut clock: ResMut<MasterClock>,
+    mut overrides: ResMut<ExperimentOverrides>,
+    controller: Res<ScenarioController>,
+    mut scenario_events: EventWriter<ScenarioCmd>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction != Interaction::Pressed { continue; }
+        match btn.0 {
+            ResetKind::View => {
+                *orbit_cam = OrbitCamera::default();
+                *cam_mode  = CameraMode::Orbit;
+                *follow    = CameraFollowTarget::Free;
+            }
+            ResetKind::Time => {
+                clock.sim_time = SimTime::EPOCH;
+                clock.playing  = false;
+            }
+            ResetKind::Scenario => {
+                if controller.active.is_some() {
+                    scenario_events.send(ScenarioCmd::Exit);
+                }
+            }
+            ResetKind::Experiment => {
+                overrides.reset();
+            }
+            ResetKind::All => {
+                *orbit_cam = OrbitCamera::default();
+                *cam_mode  = CameraMode::Orbit;
+                *follow    = CameraFollowTarget::Free;
+                clock.sim_time = SimTime::EPOCH;
+                clock.playing  = false;
+                if controller.active.is_some() {
+                    scenario_events.send(ScenarioCmd::Exit);
+                }
+                overrides.reset();
+            }
+        }
     }
 }

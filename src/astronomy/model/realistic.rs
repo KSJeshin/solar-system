@@ -56,21 +56,44 @@ fn orbital_pole_from_elements(elements: &KeplerianElements) -> DVec3 {
 /// and equatorial inclination to ecliptic (1.543°) in the opposing Cassini configuration.
 const MOON_EQUATOR_TO_ORBIT_RAD: f64 = 6.688 * std::f64::consts::PI / 180.0;
 
+/// Parameters that can be overridden for experiment mode.
+#[derive(Debug, Clone)]
+pub struct RealisticParams {
+    pub earth_obliquity_rad:   f64,
+    pub moon_inclination_rad:  f64,
+    pub earth_eccentricity:    f64,
+    pub libration:             bool,
+}
+
+impl Default for RealisticParams {
+    fn default() -> Self {
+        Self {
+            earth_obliquity_rad:  EARTH_OBLIQUITY_RAD,
+            moon_inclination_rad: MOON_INCLINATION_RAD,
+            earth_eccentricity:   EARTH_ECCENTRICITY,
+            libration:            true,
+        }
+    }
+}
+
 /// Realistic Model: Keplerian (elliptical) orbits derived analytically from master time.
 ///
 /// Produces the same `SimulationState` struct as `LearningModel` so all cameras,
 /// overlays, and UI work without any separate implementation.
 pub struct RealisticModel {
-    /// When true, apply simplified optical libration to the Moon's orientation.
-    pub libration: bool,
+    pub params: RealisticParams,
 }
 
 impl RealisticModel {
-    pub fn new(libration: bool) -> Self { Self { libration } }
+    pub fn new(libration: bool) -> Self {
+        Self { params: RealisticParams { libration, ..Default::default() } }
+    }
+
+    pub fn with_params(params: RealisticParams) -> Self { Self { params } }
 }
 
 impl Default for RealisticModel {
-    fn default() -> Self { Self { libration: true } }
+    fn default() -> Self { Self::new(true) }
 }
 
 impl AstronomyModel for RealisticModel {
@@ -84,8 +107,10 @@ impl AstronomyModel for RealisticModel {
         };
 
         // ── Earth ─────────────────────────────────────────────────────────────
-        let earth_pos = keplerian_position(&earth_elements(), time);
-        let earth_rot = earth_rotation_params(EARTH_OBLIQUITY_RAD, EARTH_SIDEREAL_DAY_S);
+        let mut earth_elems = earth_elements();
+        earth_elems.eccentricity = self.params.earth_eccentricity;
+        let earth_pos = keplerian_position(&earth_elems, time);
+        let earth_rot = earth_rotation_params(self.params.earth_obliquity_rad, EARTH_SIDEREAL_DAY_S);
         let earth_state = BodyState {
             id: BodyId::Earth,
             position_m: earth_pos,
@@ -93,14 +118,15 @@ impl AstronomyModel for RealisticModel {
         };
 
         // ── Moon ──────────────────────────────────────────────────────────────
-        let moon_elements = moon_elements();
+        let mut moon_elements = moon_elements();
+        moon_elements.inclination_rad = self.params.moon_inclination_rad;
         let moon_pos_rel = keplerian_position(&moon_elements, time);
         let moon_pos = earth_pos + moon_pos_rel;
 
         let moon_pole = orbital_pole_from_elements(&moon_elements);
         let mut moon_orientation = tidal_lock_orientation(moon_pos_rel, moon_pole);
 
-        if self.libration {
+        if self.params.libration {
             use std::f64::consts::TAU;
             let dt          = time.seconds - moon_elements.epoch.seconds;
             let mean_motion = TAU / moon_elements.period_s;

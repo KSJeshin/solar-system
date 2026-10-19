@@ -5,16 +5,18 @@ pub mod time;
 
 use controls::{
     body_size_slider_interaction, camera_follow_button_system, camera_mode_button_system,
-    control_panel_toggle, custom_dist_slider_interaction, model_kind_button_system,
+    control_panel_toggle, custom_dist_slider_interaction, experiment_reset_button_system,
+    experiment_slider_interaction, help_scroll_system, model_kind_button_system,
     moon_mode_button_system, moon_period_slider_interaction, observer_slider_interaction,
-    scale_mode_button_system, spawn_control_panel, surface_mode_button_system,
-    tab_button_system, toggle_button_system, update_body_size_ui, update_camera_follow_ui,
-    update_camera_mode_ui, update_control_panel_visibility, update_custom_dist_ui,
+    reset_button_system, scale_mode_button_system, spawn_control_panel,
+    surface_mode_button_system, tab_button_system, toggle_button_system,
+    update_body_size_ui, update_camera_follow_ui, update_camera_mode_ui,
+    update_control_panel_visibility, update_custom_dist_ui, update_experiment_slider_ui,
     update_info_display, update_model_kind_ui, update_moon_rotation_ui,
     update_observer_slider_ui, update_scale_mode_ui, update_surface_mode_ui,
     update_tab_display, update_toggle_buttons,
     ActiveControlTab, ControlPanelCollapsed, DraggingBodySlider, DraggingCustomDist,
-    DraggingMoonPeriod, DraggingObserverSlider,
+    DraggingExperimentSlider, DraggingMoonPeriod, DraggingObserverSlider,
 };
 use time::{
     bottom_panel_toggle, button_hover_system, clock_button_system,
@@ -39,6 +41,7 @@ impl Plugin for UiPlugin {
             .init_resource::<DraggingRotDegree>()
             .init_resource::<DraggingObserverSlider>()
             .init_resource::<DraggingCustomDist>()
+            .init_resource::<DraggingExperimentSlider>()
             .add_systems(Startup, (spawn_time_ui, spawn_control_panel, spawn_tooltip))
             .add_systems(
                 Update,
@@ -101,6 +104,16 @@ impl Plugin for UiPlugin {
                     update_scale_mode_ui.after(scale_mode_button_system),
                     custom_dist_slider_interaction,
                     update_custom_dist_ui.after(custom_dist_slider_interaction),
+                ),
+            )
+            .add_systems(
+                Update,
+                (
+                    experiment_slider_interaction,
+                    update_experiment_slider_ui.after(experiment_slider_interaction),
+                    experiment_reset_button_system,
+                    help_scroll_system,
+                    reset_button_system,
                 ),
             );
     }
