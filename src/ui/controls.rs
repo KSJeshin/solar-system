@@ -3,7 +3,7 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::time::constants::AU_M;
-use crate::camera::controller::{CameraFollowTarget, CameraMode, SurfaceLook};
+use crate::camera::controller::{CameraFollowTarget, CameraMode, SurfaceLook, SurfaceWindowActive};
 use crate::information::{CurrentEclipseData, CurrentMoonPhase};
 use crate::rendering::orientation::EclipseShadowsVisible;
 use crate::observer::ObserverAltAz;
@@ -30,6 +30,17 @@ use crate::persistence::{
 use super::time::TooltipText;
 
 // ── State ─────────────────────────────────────────────────────────────────────
+
+/// Brief timed message shown when an action is blocked (e.g. wrong scale mode for surface view).
+#[derive(Resource, Default)]
+pub struct SurfaceViewMessage {
+    pub text: String,
+    pub timer: f32,
+}
+
+/// Marker for the notification overlay text node.
+#[derive(Component)]
+pub struct SurfaceNotificationText;
 
 #[derive(Resource, Default)]
 pub struct ControlPanelCollapsed(pub bool);
@@ -1996,27 +2007,44 @@ pub fn update_info_display(
 
 pub fn camera_mode_button_system(
     mut buttons: Query<(&Interaction, &CameraModeButton), Changed<Interaction>>,
-    mut cam_mode: ResMut<CameraMode>,
+    mut surface_active: ResMut<SurfaceWindowActive>,
     mut surface_look: ResMut<SurfaceLook>,
+    scale_mode: Res<DisplayScaleMode>,
+    mut msg: ResMut<SurfaceViewMessage>,
 ) {
     for (interaction, btn) in buttons.iter_mut() {
-        if *interaction == Interaction::Pressed && btn.0 != *cam_mode {
-            *cam_mode = btn.0;
-            // Reset look direction when entering surface mode
-            if btn.0 == CameraMode::SurfaceObserver {
-                *surface_look = SurfaceLook::default();
+        if *interaction != Interaction::Pressed { continue; }
+        match btn.0 {
+            CameraMode::SurfaceObserver => {
+                if *scale_mode != DisplayScaleMode::True {
+                    msg.text = "Switch to True Scale before opening Surface Camera.".to_string();
+                    msg.timer = 3.5;
+                    return;
+                }
+                // Toggle the second window; main camera stays in orbit mode
+                surface_active.0 = !surface_active.0;
+                if surface_active.0 {
+                    *surface_look = SurfaceLook::default();
+                }
+            }
+            CameraMode::Orbit => {
+                surface_active.0 = false;
             }
         }
     }
 }
 
 pub fn update_camera_mode_ui(
-    cam_mode: Res<CameraMode>,
+    surface_active: Res<SurfaceWindowActive>,
     mut buttons: Query<(&CameraModeButton, &mut BackgroundColor)>,
 ) {
-    if !cam_mode.is_changed() { return; }
+    if !surface_active.is_changed() { return; }
     for (btn, mut bg) in buttons.iter_mut() {
-        *bg = BackgroundColor(if btn.0 == *cam_mode { bg_tab_active() } else { bg_tab_inactive() });
+        let active = match btn.0 {
+            CameraMode::SurfaceObserver => surface_active.0,
+            CameraMode::Orbit => !surface_active.0,
+        };
+        *bg = BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() });
     }
 }
 
@@ -2424,8 +2452,8 @@ pub fn help_scroll_system(
 pub fn reset_button_system(
     mut buttons: Query<(&Interaction, &ResetButton), Changed<Interaction>>,
     mut orbit_cam: ResMut<OrbitCamera>,
-    mut cam_mode: ResMut<CameraMode>,
     mut follow: ResMut<CameraFollowTarget>,
+    mut surface_active: ResMut<SurfaceWindowActive>,
     mut clock: ResMut<MasterClock>,
     mut overrides: ResMut<ExperimentOverrides>,
     controller: Res<ScenarioController>,
@@ -2436,7 +2464,7 @@ pub fn reset_button_system(
         match btn.0 {
             ResetKind::View => {
                 *orbit_cam = OrbitCamera::default();
-                *cam_mode  = CameraMode::Orbit;
+                surface_active.0 = false;
                 *follow    = CameraFollowTarget::Free;
             }
             ResetKind::Time => {
@@ -2453,7 +2481,7 @@ pub fn reset_button_system(
             }
             ResetKind::All => {
                 *orbit_cam = OrbitCamera::default();
-                *cam_mode  = CameraMode::Orbit;
+                surface_active.0 = false;
                 *follow    = CameraFollowTarget::Free;
                 clock.sim_time = SimTime::EPOCH;
                 clock.playing  = false;
@@ -2793,6 +2821,43 @@ pub fn update_save_browser_ui(
                     });
                 }
             }
+        }
+    }
+}
+
+// ── Surface-view notification overlay ────────────────────────────────────────
+
+pub fn spawn_surface_notification(mut commands: Commands) {
+    commands.spawn((
+        Text::new(""),
+        TextFont { font_size: 14.0, ..default() },
+        TextColor(Color::srgb(1.0, 0.75, 0.2)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(60.0),
+            left: Val::Percent(25.0),
+            width: Val::Percent(50.0),
+            ..default()
+        },
+        ZIndex(500),
+        Visibility::Hidden,
+        SurfaceNotificationText,
+    ));
+}
+
+pub fn surface_notification_system(
+    time: Res<Time>,
+    mut msg: ResMut<SurfaceViewMessage>,
+    mut texts: Query<(&mut Text, &mut Visibility), With<SurfaceNotificationText>>,
+) {
+    let Ok((mut text, mut vis)) = texts.get_single_mut() else { return };
+    if msg.timer > 0.0 {
+        msg.timer -= time.delta_secs();
+        text.0 = msg.text.clone();
+        *vis = Visibility::Visible;
+        if msg.timer <= 0.0 {
+            msg.timer = 0.0;
+            *vis = Visibility::Hidden;
         }
     }
 }

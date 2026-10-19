@@ -1,5 +1,24 @@
 use bevy::prelude::*;
 
+/// Marker for the main orbit camera (primary window).
+#[derive(Component)]
+pub struct MainCamera;
+
+/// Marker for the second-window surface observer camera.
+#[derive(Component)]
+pub struct SurfaceCamera;
+
+/// Whether the surface observer second window is currently open.
+#[derive(Resource, Default)]
+pub struct SurfaceWindowActive(pub bool);
+
+/// Entity handles for the spawned surface window and its camera.
+#[derive(Resource, Default)]
+pub struct SurfaceWindowEntity {
+    pub window: Option<Entity>,
+    pub camera: Option<Entity>,
+}
+
 #[derive(Resource)]
 pub struct OrbitCamera {
     pub target: Vec3,

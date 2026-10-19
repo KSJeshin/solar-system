@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::render::view::RenderLayers;
 use crate::rendering::scale::ScaleConfig;
 use crate::simulation::state::CurrentSimState;
 
@@ -23,6 +24,7 @@ pub fn setup_lighting(mut commands: Commands) {
         Transform::IDENTITY,
         SunLightMarker,
         Name::new("SunLight"),
+        RenderLayers::from_layers(&[0, 1]),
     ));
 }
 

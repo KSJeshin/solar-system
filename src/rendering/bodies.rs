@@ -2,8 +2,10 @@ use bevy::prelude::*;
 use bevy::render::{
     render_asset::RenderAssetUsages,
     render_resource::{Extent3d, TextureDimension, TextureFormat},
+    view::RenderLayers,
 };
 use crate::astronomy::model::body_state::BodyId;
+use crate::camera::controller::MainCamera;
 use crate::simulation::state::CurrentSimState;
 use super::scale::{BodySizeMultipliers, DisplayScaleMode, ScaleConfig};
 
@@ -76,9 +78,10 @@ pub fn spawn_bodies(
     let earth_mat = match *mode { SurfaceMode::Plain => earth_plain.clone(), SurfaceMode::Featured => earth_featured.clone() };
     let moon_mat  = match *mode { SurfaceMode::Plain => moon_plain.clone(),  SurfaceMode::Featured => moon_featured.clone() };
 
-    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(sun_mat.clone()),  Transform::from_scale(Vec3::splat(scale.sun_radius)),   BodyMarker(BodyId::Sun),   Name::new("Sun")));
-    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(earth_mat),        Transform::from_scale(Vec3::splat(scale.earth_radius)), BodyMarker(BodyId::Earth), Name::new("Earth")));
-    commands.spawn((Mesh3d(sphere),        MeshMaterial3d(moon_mat),          Transform::from_scale(Vec3::splat(scale.moon_radius)),  BodyMarker(BodyId::Moon),  Name::new("Moon")));
+    let both_layers = RenderLayers::from_layers(&[0, 1]);
+    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(sun_mat.clone()),  Transform::from_scale(Vec3::splat(scale.sun_radius)),   BodyMarker(BodyId::Sun),   Name::new("Sun"),   both_layers.clone()));
+    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(earth_mat),        Transform::from_scale(Vec3::splat(scale.earth_radius)), BodyMarker(BodyId::Earth), Name::new("Earth"), both_layers.clone()));
+    commands.spawn((Mesh3d(sphere),        MeshMaterial3d(moon_mat),          Transform::from_scale(Vec3::splat(scale.moon_radius)),  BodyMarker(BodyId::Moon),  Name::new("Moon"),  both_layers));
 
     commands.insert_resource(BodyMaterials { sun: sun_mat, earth_plain, earth_featured, moon_plain, moon_featured });
 }
@@ -159,7 +162,7 @@ pub fn sync_surface_mode(
 }
 
 pub fn update_labels(
-    camera_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    camera_q: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     bodies: Query<(&BodyMarker, &Transform)>,
     mut labels: Query<(&LabelMarker, &mut Node, &mut Visibility)>,
     labels_visible: Res<LabelsVisible>,

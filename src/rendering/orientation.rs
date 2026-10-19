@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore};
 use bevy::window::PrimaryWindow;
-use crate::camera::controller::OrbitCamera;
+use crate::camera::controller::{MainCamera, OrbitCamera};
 
 // ── Per-frame visibility toggles ─────────────────────────────────────────────
 
@@ -180,7 +180,7 @@ pub fn draw_orientation_widget(
     mut gizmos:    Gizmos<OrientationGizmos>,
     mut bg_gizmos: Gizmos<OrientationBgGizmos>,
     orbit_cam: Res<OrbitCamera>,
-    camera_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    camera_q: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     right_panel_px: Res<RightPanelPx>,
     windows: Query<&Window, With<PrimaryWindow>>,
     visible: Res<OrientationVisible>,

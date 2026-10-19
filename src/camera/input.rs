@@ -1,9 +1,15 @@
 use bevy::{
     input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel},
     prelude::*,
-    window::PrimaryWindow,
+    render::camera::RenderTarget,
+    render::view::RenderLayers,
+    window::{PrimaryWindow, WindowClosed, WindowRef},
 };
-use super::controller::{CameraFollowTarget, CameraMode, CompassDir, OrbitCamera, SurfaceLook, SurfaceTrack, SurfaceWorldFrame};
+use super::controller::{
+    CameraFollowTarget, CompassDir, MainCamera, OrbitCamera,
+    SurfaceCamera, SurfaceLook, SurfaceTrack, SurfaceWindowActive, SurfaceWindowEntity,
+    SurfaceWorldFrame,
+};
 use crate::astronomy::model::body_state::BodyId;
 use crate::rendering::bodies::BodyMarker;
 use crate::rendering::orientation::{ObserverLatDeg, ObserverLonDeg};
@@ -33,33 +39,45 @@ pub fn sync_display_origin(
     scale.display_origin = new_origin;
 }
 
-/// Adjust the camera's perspective near/far clip planes to match the zoom distance.
-/// In True scale mode the default near=0.1 is orders of magnitude larger than the
-/// zoom distance, making everything invisible. Edu/Custom mode restores the defaults.
+/// Adjust the main orbit camera's perspective near/far clip planes to match zoom distance.
 pub fn sync_camera_clip(
     scale_mode: Res<DisplayScaleMode>,
     cam: Res<OrbitCamera>,
-    cam_mode: Res<CameraMode>,
-    scale: Res<ScaleConfig>,
-    mut query: Query<&mut Projection, With<Camera3d>>,
+    mut query: Query<&mut Projection, With<MainCamera>>,
 ) {
     for mut proj in query.iter_mut() {
         if let Projection::Perspective(ref mut p) = *proj {
             match *scale_mode {
-                DisplayScaleMode::True => match *cam_mode {
-                    CameraMode::Orbit => {
-                        p.near = (cam.distance * 0.01).max(1e-6);
-                        p.far  = (cam.distance * 5000.0).max(25.0);
-                    }
-                    CameraMode::SurfaceObserver => {
-                        // Camera sits just outside Earth's surface; near must be much smaller
-                        // than Earth's radius, far must reach the Sun (~10 display units).
-                        p.near = (scale.earth_radius * 0.001).max(1e-6);
-                        p.far  = 20.0;
-                    }
-                },
+                DisplayScaleMode::True => {
+                    p.near = (cam.distance * 0.01).max(1e-6);
+                    p.far  = (cam.distance * 5000.0).max(25.0);
+                }
                 _ => {
                     p.near = 0.1;
+                    p.far  = 1000.0;
+                }
+            }
+        }
+    }
+}
+
+/// Adjust the surface camera's clip planes based on scale mode.
+pub fn sync_surface_camera_clip(
+    surface_active: Res<SurfaceWindowActive>,
+    scale_mode: Res<DisplayScaleMode>,
+    scale: Res<ScaleConfig>,
+    mut query: Query<&mut Projection, With<SurfaceCamera>>,
+) {
+    if !surface_active.0 { return; }
+    for mut proj in query.iter_mut() {
+        if let Projection::Perspective(ref mut p) = *proj {
+            match *scale_mode {
+                DisplayScaleMode::True => {
+                    p.near = (scale.earth_radius * 0.001).max(1e-6);
+                    p.far  = 20.0;
+                }
+                _ => {
+                    p.near = 0.001;
                     p.far  = 1000.0;
                 }
             }
@@ -90,7 +108,7 @@ pub fn auto_zoom_on_follow(
 }
 
 pub fn orbit_input(
-    cam_mode: Res<CameraMode>,
+    surface_active: Res<SurfaceWindowActive>,
     follow: Res<CameraFollowTarget>,
     scale_mode: Res<DisplayScaleMode>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -101,12 +119,16 @@ pub fn orbit_input(
     mut freeze: ResMut<OrbitFreezeActive>,
     ui_nodes: Query<&Interaction, With<Node>>,
     slide_active: Res<SliderDragActive>,
+    primary_window: Query<&Window, With<PrimaryWindow>>,
 ) {
-    // Don't drive orbit camera in surface mode
-    if *cam_mode == CameraMode::SurfaceObserver {
-        motion.clear();
-        scroll.clear();
-        return;
+    // When surface window is open, only process input if the primary window has focus
+    if surface_active.0 {
+        let focused = primary_window.get_single().map(|w| w.focused).unwrap_or(false);
+        if !focused {
+            motion.clear();
+            scroll.clear();
+            return;
+        }
     }
 
     let over_ui = ui_nodes.iter().any(|i| !matches!(i, Interaction::None));
@@ -195,19 +217,30 @@ fn camera_right_up(cam: &OrbitCamera) -> (Vec3, Vec3) {
     (rot * Vec3::X, rot * Vec3::Y)
 }
 
-/// Left-drag mouse look + scroll zoom for the surface observer camera.
+/// Left-drag mouse look + scroll zoom for the surface observer camera (second window).
 pub fn surface_look_input(
-    cam_mode: Res<CameraMode>,
+    surface_active: Res<SurfaceWindowActive>,
+    surface_ent: Res<SurfaceWindowEntity>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut motion: EventReader<MouseMotion>,
     mut scroll: EventReader<MouseWheel>,
     mut surface_look: ResMut<SurfaceLook>,
     ui_nodes: Query<&Interaction, With<Node>>,
     slide_active: Res<SliderDragActive>,
+    all_windows: Query<&Window>,
 ) {
-    if *cam_mode != CameraMode::SurfaceObserver {
+    if !surface_active.0 {
         motion.clear();
         return;
+    }
+    // Only process if the surface window has focus
+    if let Some(win_entity) = surface_ent.window {
+        let focused = all_windows.get(win_entity).map(|w| w.focused).unwrap_or(false);
+        if !focused {
+            motion.clear();
+            scroll.clear();
+            return;
+        }
     }
     let over_ui = ui_nodes.iter().any(|i| !matches!(i, Interaction::None));
     if over_ui || slide_active.0 {
@@ -239,13 +272,13 @@ pub fn surface_look_input(
     }
 }
 
-/// Keyboard shortcuts for the surface observer camera.
+/// Keyboard shortcuts for the surface observer camera (second window).
 pub fn surface_keyboard(
-    cam_mode: Res<CameraMode>,
+    surface_active: Res<SurfaceWindowActive>,
     keys: Res<ButtonInput<KeyCode>>,
     mut surface_look: ResMut<SurfaceLook>,
 ) {
-    if *cam_mode != CameraMode::SurfaceObserver {
+    if !surface_active.0 {
         return;
     }
     if keys.just_pressed(KeyCode::KeyN) {
@@ -333,83 +366,122 @@ pub fn compute_surface_world_frame(
 }
 
 pub fn camera_keyboard(
-    cam_mode: Res<CameraMode>,
     keys: Res<ButtonInput<KeyCode>>,
     mut cam: ResMut<OrbitCamera>,
 ) {
-    // Only reset orbit camera when in orbit mode
-    if *cam_mode == CameraMode::Orbit && keys.just_pressed(KeyCode::KeyR) {
+    if keys.just_pressed(KeyCode::KeyR) {
         *cam = OrbitCamera::default();
     }
 }
 
 pub fn update_camera_transform(
-    cam_mode: Res<CameraMode>,
     cam: Res<OrbitCamera>,
+    mut query: Query<(&mut Transform, &mut Projection), With<MainCamera>>,
+) {
+    const ORBIT_FOV: f32 = 25.0_f32 * std::f32::consts::PI / 180.0;
+    let rotation = Quat::from_rotation_y(cam.yaw) * Quat::from_rotation_x(-cam.pitch);
+    let offset = rotation * Vec3::new(0.0, 0.0, cam.distance);
+    for (mut transform, mut proj) in query.iter_mut() {
+        transform.translation = cam.target + offset;
+        transform.rotation = rotation;
+        if let Projection::Perspective(ref mut p) = *proj { p.fov = ORBIT_FOV; }
+    }
+}
+
+/// Update the surface observer camera in the second window.
+pub fn update_surface_camera_transform(
+    surface_active: Res<SurfaceWindowActive>,
     surface_look: Res<SurfaceLook>,
     frame: Res<SurfaceWorldFrame>,
     sim_state: Res<CurrentSimState>,
     scale: Res<ScaleConfig>,
-    mut query: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+    mut query: Query<(&mut Transform, &mut Projection), With<SurfaceCamera>>,
 ) {
-    const ORBIT_FOV: f32 = 25.0_f32 * std::f32::consts::PI / 180.0;
+    if !surface_active.0 { return; }
+    if frame.earth_r < 1e-6 { return; }
 
-    match *cam_mode {
-        CameraMode::Orbit => {
-            let rotation = Quat::from_rotation_y(cam.yaw) * Quat::from_rotation_x(-cam.pitch);
-            let offset = rotation * Vec3::new(0.0, 0.0, cam.distance);
-            for (mut transform, mut proj) in query.iter_mut() {
-                transform.translation = cam.target + offset;
-                transform.rotation = rotation;
-                if let Projection::Perspective(ref mut p) = *proj { p.fov = ORBIT_FOV; }
-            }
+    let state = &sim_state.0;
+
+    let look_dir = match surface_look.track {
+        SurfaceTrack::Free => {
+            let yaw = surface_look.yaw_deg.to_radians();
+            let pitch = surface_look.pitch_deg.to_radians();
+            (frame.north * pitch.cos() * yaw.cos()
+                + frame.east * pitch.cos() * yaw.sin()
+                + frame.zenith * pitch.sin())
+            .normalize()
         }
-        CameraMode::SurfaceObserver => {
-            if frame.earth_r < 1e-6 {
-                return;
-            }
+        SurfaceTrack::Sun => {
+            let sun_bevy = scale.ecliptic_to_bevy(state.sun.position_m);
+            (sun_bevy - frame.position).normalize_or_zero()
+        }
+        SurfaceTrack::Moon => {
+            let earth_bevy = scale.ecliptic_to_bevy(state.earth.position_m);
+            let moon_offset = state.moon.position_m - state.earth.position_m;
+            let moon_bevy = earth_bevy
+                + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+            (moon_bevy - frame.position).normalize_or_zero()
+        }
+    };
 
-            let state = &sim_state.0;
+    if look_dir.length_squared() < 1e-10 { return; }
 
-            let look_dir = match surface_look.track {
-                SurfaceTrack::Free => {
-                    let yaw = surface_look.yaw_deg.to_radians();
-                    let pitch = surface_look.pitch_deg.to_radians();
-                    (frame.north * pitch.cos() * yaw.cos()
-                        + frame.east * pitch.cos() * yaw.sin()
-                        + frame.zenith * pitch.sin())
-                    .normalize()
-                }
-                SurfaceTrack::Sun => {
-                    let sun_bevy = scale.ecliptic_to_bevy(state.sun.position_m);
-                    (sun_bevy - frame.position).normalize_or_zero()
-                }
-                SurfaceTrack::Moon => {
-                    let earth_bevy = scale.ecliptic_to_bevy(state.earth.position_m);
-                    let moon_offset = state.moon.position_m - state.earth.position_m;
-                    let moon_bevy = earth_bevy
-                        + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
-                    (moon_bevy - frame.position).normalize_or_zero()
-                }
-            };
+    let up = if look_dir.dot(frame.zenith).abs() > 0.99 {
+        frame.north
+    } else {
+        frame.zenith
+    };
 
-            if look_dir.length_squared() < 1e-10 {
-                return;
-            }
+    for (mut transform, mut proj) in query.iter_mut() {
+        transform.translation = frame.position;
+        transform.look_at(frame.position + look_dir, up);
+        if let Projection::Perspective(ref mut p) = *proj {
+            p.fov = surface_look.fov_deg.to_radians();
+        }
+    }
+}
 
-            let up = if look_dir.dot(frame.zenith).abs() > 0.99 {
-                frame.north
-            } else {
-                frame.zenith
-            };
+/// Spawn and despawn the second OS window + surface camera based on SurfaceWindowActive.
+pub fn manage_surface_window(
+    surface_active: Res<SurfaceWindowActive>,
+    mut commands: Commands,
+    mut surface_ent: ResMut<SurfaceWindowEntity>,
+) {
+    if !surface_active.is_changed() { return; }
 
-            for (mut transform, mut proj) in query.iter_mut() {
-                transform.translation = frame.position;
-                transform.look_at(frame.position + look_dir, up);
-                if let Projection::Perspective(ref mut p) = *proj {
-                    p.fov = surface_look.fov_deg.to_radians();
-                }
-            }
+    if surface_active.0 {
+        let win = commands.spawn(Window {
+            title: "Surface Observer".into(),
+            resolution: bevy::window::WindowResolution::new(800.0, 600.0),
+            ..default()
+        }).id();
+
+        use bevy::render::camera::PerspectiveProjection as PPersp;
+        let cam = commands.spawn((
+            SurfaceCamera,
+            Camera3d::default(),
+            Projection::Perspective(PPersp {
+                fov: 75.0_f32.to_radians(),
+                near: 1e-5,
+                far: 2000.0,
+                ..default()
+            }),
+            Camera {
+                target: RenderTarget::Window(WindowRef::Entity(win)),
+                ..default()
+            },
+            Transform::default(),
+            RenderLayers::layer(1),
+        )).id();
+
+        surface_ent.window = Some(win);
+        surface_ent.camera = Some(cam);
+    } else {
+        if let Some(win) = surface_ent.window.take() {
+            commands.entity(win).try_despawn();
+        }
+        if let Some(cam) = surface_ent.camera.take() {
+            commands.entity(cam).try_despawn();
         }
     }
 }
@@ -429,57 +501,53 @@ pub fn spawn_compass_labels(mut commands: Commands) {
     }
 }
 
-/// Project N/E/S/W world-space directions to screen and position compass labels.
-pub fn update_surface_compass(
-    cam_mode: Res<CameraMode>,
-    frame: Res<SurfaceWorldFrame>,
-    camera_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    mut labels: Query<(&CompassDir, &mut Node, &mut Visibility)>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+/// N/E/S/W compass labels — kept hidden since the main window is always in orbit mode.
+/// The surface view renders in a separate OS window where UI nodes are not shown.
+pub fn update_surface_compass(mut labels: Query<&mut Visibility, With<CompassDir>>) {
+    for mut v in labels.iter_mut() { *v = Visibility::Hidden; }
+}
+
+/// When the user closes the surface observer window manually, sync state back.
+pub fn handle_surface_window_closed(
+    mut events: EventReader<WindowClosed>,
+    mut surface_active: ResMut<SurfaceWindowActive>,
+    mut surface_ent: ResMut<SurfaceWindowEntity>,
+    mut commands: Commands,
 ) {
-    if *cam_mode != CameraMode::SurfaceObserver || frame.earth_r < 1e-6 {
-        for (_, _, mut v) in labels.iter_mut() { *v = Visibility::Hidden; }
+    for event in events.read() {
+        if Some(event.window) == surface_ent.window {
+            surface_ent.window = None;
+            if let Some(cam) = surface_ent.camera.take() {
+                commands.entity(cam).try_despawn();
+            }
+            surface_active.0 = false;
+        }
+    }
+}
+
+/// Prevent macOS from grouping the surface observer window as a tab of the main window.
+/// Polls each frame until the underlying winit window is available, then sets a unique
+/// tabbing identifier so macOS keeps it as a separate free-floating window.
+pub fn disable_surface_window_tabbing(
+    surface_ent: Res<SurfaceWindowEntity>,
+    surface_active: Res<SurfaceWindowActive>,
+    winit_windows: NonSend<bevy::winit::WinitWindows>,
+    mut applied: Local<bool>,
+) {
+    if !surface_active.0 {
+        *applied = false;
         return;
     }
-    let Ok((camera, cam_gt)) = camera_q.get_single() else { return };
-    let Ok(window) = windows.get_single() else { return };
-    let win_size = Vec2::new(window.width(), window.height());
+    if *applied { return; }
+    let Some(win_entity) = surface_ent.window else { return };
+    let Some(winit_win) = winit_windows.get_window(win_entity) else { return };
 
-    // Place labels 4× Earth radius ahead so they're well in front of near plane
-    let dist = frame.earth_r * 4.0;
-    let directions = [
-        (CompassDir::N,  frame.north),
-        (CompassDir::E,  frame.east),
-        (CompassDir::S, -frame.north),
-        (CompassDir::W, -frame.east),
-    ];
-
-    for (dir, world_dir) in directions {
-        let world_pos = frame.position + world_dir * dist;
-        let Ok(vp) = camera.world_to_viewport(cam_gt, world_pos) else {
-            // behind camera
-            for (d, _, mut v) in labels.iter_mut() {
-                if *d == dir { *v = Visibility::Hidden; }
-            }
-            continue;
-        };
-        // Hide if outside viewport (with margin)
-        const MARGIN: f32 = 30.0;
-        if vp.x < MARGIN || vp.y < MARGIN
-            || vp.x > win_size.x - MARGIN
-            || vp.y > win_size.y - MARGIN
-        {
-            for (d, _, mut v) in labels.iter_mut() {
-                if *d == dir { *v = Visibility::Hidden; }
-            }
-            continue;
-        }
-        for (d, mut node, mut v) in labels.iter_mut() {
-            if *d == dir {
-                node.left = Val::Px(vp.x - 6.0);
-                node.top  = Val::Px(vp.y - 8.0);
-                *v = Visibility::Inherited;
-            }
-        }
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::WindowExtMacOS;
+        winit_win.set_tabbing_identifier("solar-surface-observer");
     }
+    let _ = winit_win; // suppress unused-var warning on non-macOS
+
+    *applied = true;
 }

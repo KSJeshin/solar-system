@@ -1,9 +1,11 @@
 use std::f32::consts::{PI, TAU};
-use bevy::gizmos::config::GizmoConfigGroup;
+use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore};
 use bevy::prelude::*;
+use bevy::render::view::RenderLayers;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::coordinates::{altitude_azimuth, observer_local_frame};
 use crate::astronomy::model::body_state::BodyId;
+use crate::camera::controller::{MainCamera, SurfaceWindowActive};
 use crate::astronomy::time::constants::{
     EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_SEMI_MAJOR_AXIS_M, EARTH_SIDEREAL_YEAR_S,
     MOON_ASCENDING_NODE_J2000_RAD,
@@ -1040,7 +1042,7 @@ pub fn spawn_month_labels(mut commands: Commands) {
 pub fn update_month_labels(
     visible: Res<MonthLabelsVisible>,
     scale: Res<ScaleConfig>,
-    camera_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    camera_q: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut labels: Query<(&MonthLabel, &mut Node, &mut Visibility)>,
 ) {
@@ -1169,5 +1171,65 @@ fn draw_ring<T: GizmoConfigGroup>(
             center + u * t1.cos() + v * t1.sin(),
             color,
         );
+    }
+}
+
+// ── Surface-view gizmos (render layer 1 only) ────────────────────────────────
+
+/// Gizmo group exclusively for the surface observer window (render layer 1).
+/// All other gizmos use the default layer (0), which the surface camera never sees.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct SurfaceViewGizmos;
+
+/// Set the surface-view gizmo group to render on layer 1 only.
+pub fn configure_surface_view_gizmos(mut store: ResMut<GizmoConfigStore>) {
+    let (config, _) = store.config_mut::<SurfaceViewGizmos>();
+    config.render_layers = RenderLayers::layer(1);
+}
+
+/// Draw the Moon orbit ring in the surface observer window.
+/// Only the Moon orbit is shown — all other overlays are suppressed by render layers.
+pub fn draw_moon_orbit_surface(
+    mut gizmos: Gizmos<SurfaceViewGizmos>,
+    surface_active: Res<SurfaceWindowActive>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+    model_kind: Res<SimModelKind>,
+    overrides: Res<ExperimentOverrides>,
+) {
+    if !surface_active.0 { return; }
+
+    let state = &sim_state.0;
+    let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
+    let realistic = *model_kind == SimModelKind::Realistic;
+
+    if realistic {
+        let big_w = MOON_ASCENDING_NODE_J2000_RAD as f32;
+        let incl  = overrides.moon_inclination_rad() as f32;
+        let w     = MOON_ARG_PERIAPSIS_RAD as f32;
+        let a     = (MOON_SEMI_MAJOR_AXIS_M * scale.display_per_m * scale.moon_distance_factor) as f32;
+        let e     = MOON_ECCENTRICITY as f32;
+
+        let (cos_w, sin_w)   = (w.cos(), w.sin());
+        let (cos_bw, sin_bw) = (big_w.cos(), big_w.sin());
+        let (cos_i, sin_i)   = (incl.cos(), incl.sin());
+
+        let px_e = cos_w * cos_bw - sin_w * cos_i * sin_bw;
+        let py_e = cos_w * sin_bw + sin_w * cos_i * cos_bw;
+        let pz_e = sin_w * sin_i;
+        let peri_dir  = Vec3::new(px_e, pz_e, -py_e).normalize();
+        let mx_e = -sin_w * cos_bw - cos_w * cos_i * sin_bw;
+        let my_e = -sin_w * sin_bw + cos_w * cos_i * cos_bw;
+        let mz_e =  cos_w * sin_i;
+        let minor_dir = Vec3::new(mx_e, mz_e, -my_e).normalize();
+
+        draw_ellipse_orbit(&mut gizmos, earth_pos, peri_dir, minor_dir, a, e, 360,
+            Color::srgba(0.50, 0.50, 0.85, 0.45));
+    } else {
+        let moon_r      = (state.moon.position_m - state.earth.position_m).length();
+        let moon_r_disp = (moon_r * scale.display_per_m * scale.moon_distance_factor) as f32;
+        let moon_normal = moon_orbit_normal_bevy_with(overrides.moon_inclination_rad() as f32);
+        draw_ring(&mut gizmos, earth_pos, moon_normal, moon_r_disp, 360,
+            Color::srgba(0.50, 0.50, 0.85, 0.45));
     }
 }

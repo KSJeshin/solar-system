@@ -9,14 +9,15 @@ use controls::{
     experiment_slider_interaction, help_scroll_system, model_kind_button_system,
     moon_mode_button_system, moon_period_slider_interaction, observer_slider_interaction,
     reset_button_system, save_load_button_system, scale_mode_button_system, spawn_control_panel,
-    surface_mode_button_system, tab_button_system, toggle_button_system,
+    spawn_surface_notification, surface_mode_button_system, surface_notification_system,
+    tab_button_system, toggle_button_system,
     update_body_size_ui, update_camera_follow_ui, update_camera_mode_ui,
     update_control_panel_visibility, update_custom_dist_ui, update_experiment_slider_ui,
     update_info_display, update_model_kind_ui, update_moon_rotation_ui,
     update_observer_slider_ui, update_save_browser_ui, update_scale_mode_ui,
     update_surface_mode_ui, update_tab_display, update_toggle_buttons,
     ActiveControlTab, ControlPanelCollapsed, DraggingBodySlider, DraggingCustomDist,
-    DraggingExperimentSlider, DraggingMoonPeriod, DraggingObserverSlider,
+    DraggingExperimentSlider, DraggingMoonPeriod, DraggingObserverSlider, SurfaceViewMessage,
 };
 use time::{
     bottom_panel_toggle, button_hover_system, clock_button_system,
@@ -33,6 +34,7 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BottomPanelCollapsed>()
             .init_resource::<ControlPanelCollapsed>()
+            .init_resource::<SurfaceViewMessage>()
             .init_resource::<ActiveControlTab>()
             .init_resource::<DraggingBodySlider>()
             .init_resource::<DraggingMoonPeriod>()
@@ -42,7 +44,7 @@ impl Plugin for UiPlugin {
             .init_resource::<DraggingObserverSlider>()
             .init_resource::<DraggingCustomDist>()
             .init_resource::<DraggingExperimentSlider>()
-            .add_systems(Startup, (spawn_time_ui, spawn_control_panel, spawn_tooltip))
+            .add_systems(Startup, (spawn_time_ui, spawn_control_panel, spawn_tooltip, spawn_surface_notification))
             .add_systems(
                 Update,
                 (
@@ -112,6 +114,7 @@ impl Plugin for UiPlugin {
                     update_save_browser_ui,
                 ),
             )
-            .add_systems(Update, save_load_button_system);
+            .add_systems(Update, save_load_button_system)
+            .add_systems(Update, surface_notification_system);
     }
 }

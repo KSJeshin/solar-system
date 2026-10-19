@@ -20,12 +20,12 @@ use orientation::{
     TerminatorVisible, TropicsLatLinesVisible,
 };
 use overlays::{
-    draw_body_paths, draw_earth_eq_plane, draw_eclipse_shadows,
+    configure_surface_view_gizmos, draw_body_paths, draw_earth_eq_plane, draw_eclipse_shadows,
     draw_equators, draw_geo_grid, draw_horizon, draw_inertial_ref, draw_lunar_nodes,
-    draw_observer, draw_orbit_trails, draw_rotation_axes, draw_sun_rays, draw_terminator,
-    draw_tropic_circles, spawn_month_labels, spawn_plane_meshes, spawn_umbra_cones,
+    draw_moon_orbit_surface, draw_observer, draw_orbit_trails, draw_rotation_axes, draw_sun_rays,
+    draw_terminator, draw_tropic_circles, spawn_month_labels, spawn_plane_meshes, spawn_umbra_cones,
     update_ecliptic_plane_mesh, update_lunar_node_plane_mesh, update_month_labels,
-    update_umbra_cone_transforms,
+    update_umbra_cone_transforms, SurfaceViewGizmos,
 };
 use scale::{BodySizeMultipliers, CustomMoonDistFactor, DisplayScaleMode, ScaleConfig, sync_scale_config};
 
@@ -35,6 +35,7 @@ impl Plugin for RenderingPlugin {
     fn build(&self, app: &mut App) {
         app.init_gizmo_group::<OrientationGizmos>()
             .init_gizmo_group::<OrientationBgGizmos>()
+            .init_gizmo_group::<SurfaceViewGizmos>()
             .init_resource::<ScaleConfig>()
             .init_resource::<DisplayScaleMode>()
             .init_resource::<CustomMoonDistFactor>()
@@ -72,6 +73,7 @@ impl Plugin for RenderingPlugin {
                     spawn_labels,
                     spawn_orientation_labels,
                     configure_orientation_gizmos,
+                    configure_surface_view_gizmos,
                     spawn_month_labels,
                     spawn_umbra_cones,
                     spawn_plane_meshes,
@@ -103,6 +105,7 @@ impl Plugin for RenderingPlugin {
                     draw_body_paths,
                     draw_eclipse_shadows,
                     update_month_labels,
+                    draw_moon_orbit_surface,
                 ),
             );
     }
