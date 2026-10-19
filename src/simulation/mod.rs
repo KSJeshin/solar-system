@@ -10,7 +10,7 @@ use crate::astronomy::model::{learning::LearningParams, realistic::RealisticPara
 use crate::astronomy::time::SimTime;
 use crate::experiment::ExperimentOverrides;
 
-#[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
+#[derive(Resource, Default, Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MoonRotationMode {
     #[default]
     Synchronous,
@@ -18,7 +18,7 @@ pub enum MoonRotationMode {
     Custom,
 }
 
-#[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
+#[derive(Resource, Default, Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum SimModelKind {
     #[default]
     Learning,

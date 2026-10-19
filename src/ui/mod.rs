@@ -8,13 +8,13 @@ use controls::{
     control_panel_toggle, custom_dist_slider_interaction, experiment_reset_button_system,
     experiment_slider_interaction, help_scroll_system, model_kind_button_system,
     moon_mode_button_system, moon_period_slider_interaction, observer_slider_interaction,
-    reset_button_system, scale_mode_button_system, spawn_control_panel,
+    reset_button_system, save_load_button_system, scale_mode_button_system, spawn_control_panel,
     surface_mode_button_system, tab_button_system, toggle_button_system,
     update_body_size_ui, update_camera_follow_ui, update_camera_mode_ui,
     update_control_panel_visibility, update_custom_dist_ui, update_experiment_slider_ui,
     update_info_display, update_model_kind_ui, update_moon_rotation_ui,
-    update_observer_slider_ui, update_scale_mode_ui, update_surface_mode_ui,
-    update_tab_display, update_toggle_buttons,
+    update_observer_slider_ui, update_save_browser_ui, update_scale_mode_ui,
+    update_surface_mode_ui, update_tab_display, update_toggle_buttons,
     ActiveControlTab, ControlPanelCollapsed, DraggingBodySlider, DraggingCustomDist,
     DraggingExperimentSlider, DraggingMoonPeriod, DraggingObserverSlider,
 };
@@ -46,7 +46,6 @@ impl Plugin for UiPlugin {
             .add_systems(
                 Update,
                 (
-                    // Time panel
                     clock_button_system,
                     button_hover_system,
                     tooltip_system,
@@ -54,20 +53,16 @@ impl Plugin for UiPlugin {
                     update_time_ui,
                     bottom_panel_toggle,
                     update_bottom_panel_visibility,
-                    // Rotation-degree slider
                     rot_body_button_system,
                     rot_degree_slider_interaction,
                     update_rot_degree_ui,
-                    // Equinox/solstice quick jumps
                     season_button_system,
-                    // Eclipse quick jumps
                     eclipse_jump_button_system,
                 ),
             )
             .add_systems(
                 Update,
                 (
-                    // Control panel
                     control_panel_toggle,
                     update_control_panel_visibility,
                     tab_button_system,
@@ -114,7 +109,9 @@ impl Plugin for UiPlugin {
                     experiment_reset_button_system,
                     help_scroll_system,
                     reset_button_system,
+                    update_save_browser_ui,
                 ),
-            );
+            )
+            .add_systems(Update, save_load_button_system);
     }
 }

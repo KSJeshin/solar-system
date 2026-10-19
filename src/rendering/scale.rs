@@ -21,7 +21,7 @@ pub const BODY_SIZE_MIN: f32 = 0.2;
 pub const BODY_SIZE_MAX: f32 = 2.0;
 
 /// Which distance/size scale mode is active.
-#[derive(Resource, Default, PartialEq, Clone, Copy, Debug)]
+#[derive(Resource, Default, PartialEq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum DisplayScaleMode {
     #[default]
     Educational, // Moon 40× farther, bodies inflated for visibility (current default)

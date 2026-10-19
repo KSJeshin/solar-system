@@ -22,6 +22,11 @@ use crate::camera::controller::OrbitCamera;
 use crate::learning::{spawn_learn_tab_content, ScenarioCmd, ScenarioController, ScenarioRegistry};
 use crate::simulation::clock::MasterClock;
 use crate::experiment::{ExperimentOverrides, DEFAULT_ECC, DEFAULT_INCL_DEG, DEFAULT_TILT_DEG};
+use crate::persistence::{
+    gather_save_state, load_from_file, preset_default, preset_realistic,
+    preset_true_scale, preset_zero_inclination, preset_zero_tilt,
+    refresh_browser_list, save_to_file, PendingLoad, SaveBrowserList, SaveStatus,
+};
 use super::time::TooltipText;
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -29,7 +34,7 @@ use super::time::TooltipText;
 #[derive(Resource, Default)]
 pub struct ControlPanelCollapsed(pub bool);
 
-#[derive(Resource, Default, PartialEq, Clone, Copy)]
+#[derive(Resource, Default, PartialEq, Clone, Copy, Debug)]
 pub enum ActiveControlTab {
     #[default]
     View,
@@ -39,6 +44,7 @@ pub enum ActiveControlTab {
     Help,
     Learn,
     Experiment,
+    Saves,
 }
 
 // ── Marker components ─────────────────────────────────────────────────────────
@@ -61,6 +67,7 @@ pub enum ControlTab {
     Help,
     Learn,
     Experiment,
+    Saves,
 }
 
 #[derive(Component)]
@@ -242,6 +249,30 @@ pub struct DraggingExperimentSlider(pub Option<ExperimentSlider>);
 #[derive(Component)]
 pub struct HelpScrollPane;
 
+#[derive(Component)]
+pub struct SaveStatusText;
+
+#[derive(Component)]
+pub struct SaveBrowserEntry(pub std::path::PathBuf);
+
+#[derive(Component)]
+pub struct SaveBrowserContainer;
+
+#[derive(Component)]
+pub struct SaveDirText;
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum SavePresetButton {
+    Default,
+    TrueScale,
+    Realistic,
+    ZeroTilt,
+    ZeroInclination,
+}
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum SaveActionButton { Save, Load, Refresh }
+
 // ── Colors ─────────────────────────────────────────────────────────────────────
 
 fn bg_panel() -> Color        { Color::srgba(0.07, 0.07, 0.10, 0.92) }
@@ -320,6 +351,7 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                             spawn_tab_button(tabs, ControlTab::Help,    "Help",  false);
                             spawn_tab_button(tabs, ControlTab::Learn,   "Learn", false);
                             spawn_tab_button(tabs, ControlTab::Experiment, "Exp.", false);
+                            spawn_tab_button(tabs, ControlTab::Saves,      "Save", false);
                         });
 
                     // ── Content area ──────────────────────────────────────────
@@ -629,6 +661,21 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                             ))
                             .with_children(|c| {
                                 spawn_experiment_tab_content(c);
+                            });
+
+                            // Saves tab (hidden initially)
+                            area.spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    padding: UiRect::all(Val::Px(8.0)),
+                                    row_gap: Val::Px(6.0),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                TabContent(ControlTab::Saves),
+                            ))
+                            .with_children(|c| {
+                                spawn_saves_tab_content(c);
                             });
                         });
                 });
@@ -1423,6 +1470,7 @@ pub fn tab_button_system(
                 ControlTab::Help       => ActiveControlTab::Help,
                 ControlTab::Learn      => ActiveControlTab::Learn,
                 ControlTab::Experiment => ActiveControlTab::Experiment,
+                ControlTab::Saves      => ActiveControlTab::Saves,
             };
         }
     }
@@ -1445,6 +1493,7 @@ pub fn update_tab_display(
             (ControlTab::Help,       ActiveControlTab::Help)       => true,
             (ControlTab::Learn,      ActiveControlTab::Learn)      => true,
             (ControlTab::Experiment, ActiveControlTab::Experiment) => true,
+            (ControlTab::Saves,      ActiveControlTab::Saves)      => true,
             _ => false,
         };
         *bg = BackgroundColor(if is_active { bg_tab_active() } else { bg_tab_inactive() });
@@ -1458,6 +1507,7 @@ pub fn update_tab_display(
             (ControlTab::Help,       ActiveControlTab::Help)       => true,
             (ControlTab::Learn,      ActiveControlTab::Learn)      => true,
             (ControlTab::Experiment, ActiveControlTab::Experiment) => true,
+            (ControlTab::Saves,      ActiveControlTab::Saves)      => true,
             _ => false,
         };
         node.display = if visible { Display::Flex } else { Display::None };
@@ -2411,6 +2461,337 @@ pub fn reset_button_system(
                     scenario_events.send(ScenarioCmd::Exit);
                 }
                 overrides.reset();
+            }
+        }
+    }
+}
+
+fn spawn_saves_tab_content(parent: &mut ChildBuilder) {
+    let head_color = Color::srgb(0.78, 0.82, 1.0);
+    let dim_color  = Color::srgb(0.52, 0.56, 0.70);
+    let btn_bg     = Color::srgb(0.18, 0.20, 0.32);
+    let btn_text   = Color::srgb(0.80, 0.84, 1.0);
+
+    // Dir display
+    parent.spawn((
+        Text::new("Dir: (none)"),
+        TextFont { font_size: 9.0, ..default() },
+        TextColor(dim_color),
+        Node { width: Val::Percent(100.0), ..default() },
+        SaveDirText,
+    ));
+
+    // Action buttons row
+    parent.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        column_gap: Val::Px(4.0),
+        ..default()
+    }).with_children(|row| {
+        for (label, kind, tip) in [
+            ("Browse & Save", SaveActionButton::Save,    "Choose location and save current state"),
+            ("Browse & Load", SaveActionButton::Load,    "Open a save file from any location"),
+        ] {
+            row.spawn((
+                Button,
+                Node {
+                    padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                    justify_content: JustifyContent::Center,
+                    flex_grow: 1.0,
+                    ..default()
+                },
+                BackgroundColor(btn_bg),
+                kind,
+                TooltipText(tip),
+            )).with_children(|b| {
+                b.spawn((
+                    Text::new(label),
+                    TextFont { font_size: 9.5, ..default() },
+                    TextColor(btn_text),
+                ));
+            });
+        }
+    });
+
+    // Saved files section
+    parent.spawn((
+        Text::new("Saved Files"),
+        TextFont { font_size: 10.0, ..default() },
+        TextColor(head_color),
+        Node { margin: UiRect::top(Val::Px(4.0)), ..default() },
+    ));
+
+    // Browser container — populated by update_save_browser_ui
+    parent.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(2.0),
+            ..default()
+        },
+        SaveBrowserContainer,
+    ));
+
+    parent.spawn((
+        Button,
+        Node {
+            padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+            justify_content: JustifyContent::Center,
+            width: Val::Percent(100.0),
+            margin: UiRect::top(Val::Px(2.0)),
+            ..default()
+        },
+        BackgroundColor(btn_bg),
+        SaveActionButton::Refresh,
+        TooltipText("Re-scan save directory for new files"),
+    )).with_children(|b| {
+        b.spawn((
+            Text::new("Refresh List"),
+            TextFont { font_size: 9.5, ..default() },
+            TextColor(btn_text),
+        ));
+    });
+
+    // Presets section
+    parent.spawn((
+        Text::new("Built-in Presets"),
+        TextFont { font_size: 10.0, ..default() },
+        TextColor(head_color),
+        Node { margin: UiRect::top(Val::Px(6.0)), ..default() },
+    ));
+
+    let presets = [
+        ("Default View",      SavePresetButton::Default,         "Epoch, Learning model, Educational scale"),
+        ("True Scale",        SavePresetButton::TrueScale,       "Switch to physical scale"),
+        ("Realistic Model",   SavePresetButton::Realistic,       "Keplerian orbits with libration"),
+        ("Zero Tilt",         SavePresetButton::ZeroTilt,        "Experiment: axial tilt = 0 deg"),
+        ("Zero Inclination",  SavePresetButton::ZeroInclination, "Experiment: moon inclination = 0 deg"),
+    ];
+    for (label, kind, tip) in presets {
+        parent.spawn((
+            Button,
+            Node {
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                justify_content: JustifyContent::Center,
+                width: Val::Percent(100.0),
+                margin: UiRect::top(Val::Px(2.0)),
+                ..default()
+            },
+            BackgroundColor(btn_bg),
+            kind,
+            TooltipText(tip),
+        )).with_children(|b| {
+            b.spawn((
+                Text::new(label),
+                TextFont { font_size: 9.5, ..default() },
+                TextColor(btn_text),
+            ));
+        });
+    }
+
+    // Status line
+    parent.spawn((
+        Text::new(""),
+        TextFont { font_size: 9.0, ..default() },
+        TextColor(Color::srgb(0.70, 0.90, 0.70)),
+        Node {
+            margin: UiRect::top(Val::Px(6.0)),
+            width: Val::Percent(100.0),
+            ..default()
+        },
+        SaveStatusText,
+    ));
+}
+
+// ── Save/Load button system ───────────────────────────────────────────────────
+
+pub fn save_load_button_system(
+    world: &mut World,
+) {
+    // Collect which buttons were pressed this frame
+    let mut save_pressed    = false;
+    let mut load_pressed    = false;
+    let mut refresh_pressed = false;
+    let mut file_entry: Option<std::path::PathBuf> = None;
+    let mut preset: Option<SavePresetButton> = None;
+
+    {
+        let mut q = world.query::<(&Interaction, &SaveActionButton)>();
+        for (interaction, btn) in q.iter(world) {
+            if *interaction == Interaction::Pressed {
+                match btn {
+                    SaveActionButton::Save    => save_pressed    = true,
+                    SaveActionButton::Load    => load_pressed    = true,
+                    SaveActionButton::Refresh => refresh_pressed = true,
+                }
+            }
+        }
+    }
+    {
+        let mut q = world.query::<(&Interaction, &SavePresetButton)>();
+        for (interaction, btn) in q.iter(world) {
+            if *interaction == Interaction::Pressed {
+                preset = Some(*btn);
+            }
+        }
+    }
+    {
+        let mut q = world.query::<(&Interaction, &SaveBrowserEntry)>();
+        for (interaction, entry) in q.iter(world) {
+            if *interaction == Interaction::Pressed {
+                file_entry = Some(entry.0.clone());
+            }
+        }
+    }
+
+    if save_pressed {
+        let last_dir = world.resource::<SaveBrowserList>().dir.clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("saves"));
+        let path = rfd::FileDialog::new()
+            .set_directory(&last_dir)
+            .add_filter("JSON save", &["json"])
+            .save_file();
+        if let Some(mut p) = path {
+            if p.extension().is_none() { p.set_extension("json"); }
+            let state = gather_save_state(world);
+            let msg = match save_to_file(&state, &p) {
+                Ok(_) => {
+                    // Remember dir + refresh list
+                    let dir = p.parent().map(|d| d.to_path_buf());
+                    let browser = world.resource_mut::<SaveBrowserList>().into_inner();
+                    browser.dir = dir.clone();
+                    browser.loaded_file = Some(p.clone());
+                    refresh_browser_list(browser);
+                    if let Some(d) = dir {
+                        let prefs = crate::persistence::SavePrefs { last_save_dir: Some(d.to_string_lossy().to_string()) };
+                        // write_prefs is not pub — inline it
+                        let _ = std::fs::create_dir_all("saves");
+                        if let Ok(s) = serde_json::to_string_pretty(&prefs) {
+                            let _ = std::fs::write("saves/prefs.json", s);
+                        }
+                    }
+                    "Saved.".to_string()
+                }
+                Err(e) => format!("Save failed: {e}"),
+            };
+            world.resource_mut::<SaveStatus>().set(msg);
+        }
+    }
+
+    if load_pressed {
+        let last_dir = world.resource::<SaveBrowserList>().dir.clone()
+            .unwrap_or_else(|| std::path::PathBuf::from("saves"));
+        let path = rfd::FileDialog::new()
+            .set_directory(&last_dir)
+            .add_filter("JSON save", &["json"])
+            .pick_file();
+        if let Some(p) = path {
+            do_load(world, &p);
+        }
+    }
+
+    if let Some(p) = file_entry {
+        do_load(world, &p);
+    }
+
+    if refresh_pressed {
+        refresh_browser_list(world.resource_mut::<SaveBrowserList>().into_inner());
+    }
+
+    if let Some(kind) = preset {
+        let state = match kind {
+            SavePresetButton::Default        => preset_default(),
+            SavePresetButton::TrueScale      => preset_true_scale(),
+            SavePresetButton::Realistic      => preset_realistic(),
+            SavePresetButton::ZeroTilt       => preset_zero_tilt(),
+            SavePresetButton::ZeroInclination => preset_zero_inclination(),
+        };
+        world.resource_mut::<PendingLoad>().0 = Some(Box::new(state));
+        world.resource_mut::<SaveStatus>().set("Preset loaded.");
+    }
+}
+
+fn do_load(world: &mut World, path: &std::path::Path) {
+    let (state, err_msg) = load_from_file(path);
+    let msg = match &err_msg {
+        Some(e) => e.clone(),
+        None    => "Loaded.".to_string(),
+    };
+    world.resource_mut::<SaveBrowserList>().loaded_file =
+        if err_msg.is_none() { Some(path.to_path_buf()) } else { None };
+    world.resource_mut::<PendingLoad>().0 = Some(Box::new(state));
+    world.resource_mut::<SaveStatus>().set(msg);
+}
+
+// ── Update save browser UI ────────────────────────────────────────────────────
+
+pub fn update_save_browser_ui(
+    browser: Res<SaveBrowserList>,
+    status: Res<SaveStatus>,
+    mut commands: Commands,
+    container_q: Query<Entity, With<SaveBrowserContainer>>,
+    mut status_q: Query<&mut Text, With<SaveStatusText>>,
+    mut dir_q: Query<&mut Text, (With<SaveDirText>, Without<SaveStatusText>)>,
+) {
+    // Update status text
+    if status.is_changed() {
+        if let Ok(mut t) = status_q.get_single_mut() {
+            *t = Text::new(&status.message);
+        }
+    }
+
+    // Update dir text
+    if browser.is_changed() {
+        if let Ok(mut t) = dir_q.get_single_mut() {
+            let dir_str = browser.dir.as_ref()
+                .map(|p| {
+                    let s = p.to_string_lossy();
+                    if s.len() > 28 { format!("...{}", &s[s.len()-25..]) } else { s.to_string() }
+                })
+                .unwrap_or_else(|| "saves/".to_string());
+            *t = Text::new(format!("Dir: {dir_str}"));
+        }
+
+        // Rebuild browser entries
+        if let Ok(container) = container_q.get_single() {
+            commands.entity(container).despawn_descendants();
+            if browser.files.is_empty() {
+                commands.entity(container).with_children(|p| {
+                    p.spawn((
+                        Text::new("No saves found"),
+                        TextFont { font_size: 9.5, ..default() },
+                        TextColor(Color::srgb(0.45, 0.48, 0.60)),
+                    ));
+                });
+            } else {
+                let loaded = browser.loaded_file.clone();
+                let btn_bg      = Color::srgb(0.18, 0.20, 0.32);
+                let btn_active  = Color::srgb(0.28, 0.35, 0.55);
+                let btn_text    = Color::srgb(0.80, 0.84, 1.0);
+                for path in &browser.files {
+                    let name = path.file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let is_loaded = loaded.as_ref().map(|l| l == path).unwrap_or(false);
+                    let bg = if is_loaded { btn_active } else { btn_bg };
+                    let p_clone = path.clone();
+                    commands.entity(container).with_children(|parent| {
+                        parent.spawn((
+                            Button,
+                            Node {
+                                padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                                width: Val::Percent(100.0),
+                                ..default()
+                            },
+                            BackgroundColor(bg),
+                            SaveBrowserEntry(p_clone),
+                        )).with_children(|b| {
+                            b.spawn((
+                                Text::new(name),
+                                TextFont { font_size: 9.5, ..default() },
+                                TextColor(btn_text),
+                            ));
+                        });
+                    });
+                }
             }
         }
     }

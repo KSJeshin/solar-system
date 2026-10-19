@@ -22,7 +22,7 @@ impl Default for OrbitCamera {
 }
 
 /// Which high-level camera mode is active.
-#[derive(Resource, Default, PartialEq, Clone, Copy, Debug)]
+#[derive(Resource, Default, PartialEq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum CameraMode {
     #[default]
     Orbit,
@@ -32,7 +32,7 @@ pub enum CameraMode {
 /// Which body (if any) the orbit camera locks onto as it moves.
 /// In follow mode the camera target is updated to the body's rendered position every frame;
 /// pan input is suppressed so the view stays centred on the body.
-#[derive(Resource, Default, PartialEq, Clone, Copy, Debug)]
+#[derive(Resource, Default, PartialEq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum CameraFollowTarget {
     Sun,
     Earth,
