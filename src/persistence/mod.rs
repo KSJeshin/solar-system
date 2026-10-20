@@ -12,11 +12,17 @@ use crate::rendering::orientation::{
     OrbitsVisible, OrientationVisible, RotationAxesVisible, SunPathVisible, SunRaysVisible,
     TerminatorVisible, TropicsLatLinesVisible,
 };
+use crate::rendering::performance::PerformanceProfile;
 use crate::rendering::scale::{BodySizeMultipliers, CustomMoonDistFactor, DisplayScaleMode};
 use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode, SimModelKind};
 use crate::simulation::clock::MasterClock;
 use crate::learning::scenario::{ScenarioController, ScenarioId};
 
+// Relative to the working directory (correct for `cargo run` and for a packaged .app whose binary
+// is launched from the bundle's MacOS/ folder with CWD = bundle root, or analogously on Windows).
+// Phase 16 note: if the packager changes the CWD, replace these with
+//   std::env::current_exe().parent().parent().join("Resources/saves")  (macOS)
+//   std::env::current_exe().parent().join("saves")                     (Windows)
 const SAVES_DIR: &str = "saves";
 const PREFS_FILE: &str = "saves/prefs.json";
 const SCHEMA_VERSION: u32 = 1;
@@ -87,6 +93,8 @@ pub struct SaveState {
     pub moon_path: bool,
     pub month_labels: bool,
     pub eclipse_shadows: bool,
+    // Performance
+    pub performance_profile: PerformanceProfile,
 }
 
 impl Default for SaveState {
@@ -145,6 +153,7 @@ impl Default for SaveState {
             moon_path: false,
             month_labels: false,
             eclipse_shadows: true,
+            performance_profile: PerformanceProfile::Balanced,
         }
     }
 }
@@ -356,6 +365,7 @@ pub fn gather_save_state(world: &World) -> SaveState {
         moon_path:      world.resource::<MoonPathVisible>().0,
         month_labels:   world.resource::<MonthLabelsVisible>().0,
         eclipse_shadows:world.resource::<EclipseShadowsVisible>().0,
+        performance_profile: *world.resource::<PerformanceProfile>(),
     }
 }
 
@@ -434,6 +444,7 @@ pub fn apply_pending_load(world: &mut World) {
     world.resource_mut::<MoonPathVisible>().0        = s.moon_path;
     world.resource_mut::<MonthLabelsVisible>().0     = s.month_labels;
     world.resource_mut::<EclipseShadowsVisible>().0  = s.eclipse_shadows;
+    *world.resource_mut::<PerformanceProfile>()       = s.performance_profile;
 }
 
 // ── Status tick ───────────────────────────────────────────────────────────────

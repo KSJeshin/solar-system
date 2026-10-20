@@ -4,6 +4,7 @@ pub mod bodies;
 pub mod lighting;
 pub mod orientation;
 pub mod overlays;
+pub mod performance;
 pub mod scale;
 
 use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, sync_surface_mode, update_labels, LabelsVisible, SurfaceMode};
@@ -28,6 +29,8 @@ use overlays::{
     update_umbra_cone_transforms, SurfaceViewGizmos,
 };
 use scale::{BodySizeMultipliers, CustomMoonDistFactor, DisplayScaleMode, ScaleConfig, sync_scale_config};
+pub use performance::{GizmoSegments, PerformanceProfile};
+use performance::sync_gizmo_segments;
 
 pub struct RenderingPlugin;
 
@@ -36,6 +39,8 @@ impl Plugin for RenderingPlugin {
         app.init_gizmo_group::<OrientationGizmos>()
             .init_gizmo_group::<OrientationBgGizmos>()
             .init_gizmo_group::<SurfaceViewGizmos>()
+            .init_resource::<PerformanceProfile>()
+            .init_resource::<GizmoSegments>()
             .init_resource::<ScaleConfig>()
             .init_resource::<DisplayScaleMode>()
             .init_resource::<CustomMoonDistFactor>()
@@ -79,6 +84,7 @@ impl Plugin for RenderingPlugin {
                     spawn_plane_meshes,
                 ),
             )
+            .add_systems(Update, sync_gizmo_segments)
             .add_systems(Update, sync_scale_config.before(sync_body_transforms))
             .add_systems(Update, sync_orbit_plane_deps)
             // sync_body_transforms must run after sync_display_origin so body positions and the

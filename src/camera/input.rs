@@ -315,6 +315,8 @@ pub fn surface_keyboard(
 
 /// Rebuild the world-space surface frame from Earth's current Bevy transform.
 /// Must run after `sync_body_transforms`.
+/// The frame drives both update_surface_camera_transform and the horizon ring (Appendix A.1)
+/// and daily arc projections (Appendix A.3) when those are implemented.
 pub fn compute_surface_world_frame(
     bodies: Query<(&BodyMarker, &Transform)>,
     lat_deg: Res<ObserverLatDeg>,
@@ -354,7 +356,7 @@ pub fn compute_surface_world_frame(
 
     let east = north.cross(zenith).normalize();
 
-    // Position slightly outside the surface (1.002× radius)
+    // TODO (Appendix A.6): raise to 1.005× radius to prevent near-plane clipping at grazing angles.
     let earth_r = earth_t.scale.x;
     let position = earth_t.translation + zenith * (earth_r * 1.002);
 
@@ -389,6 +391,13 @@ pub fn update_camera_transform(
 }
 
 /// Update the surface observer camera in the second window.
+/// Supports three look modes: free yaw/pitch, track Sun, track Moon.
+/// TODO (Appendix A.2): add a hemispheric sky-dome sub-mode (fisheye/equidistant projection)
+/// to show the full upper hemisphere without rectilinear perspective distortion.
+/// TODO (Appendix A.3): compute hourly alt/az samples for Sun and Moon arcs and draw them
+/// in the observer's local sky frame (not world-space gizmos).
+/// TODO (Appendix A.5): when surface mode activates, cache and suppress main-window overlays
+/// (rotation axes, tropics, ecliptic plane, orientation orb); restore on return to orbit.
 pub fn update_surface_camera_transform(
     surface_active: Res<SurfaceWindowActive>,
     surface_look: Res<SurfaceLook>,
@@ -442,6 +451,9 @@ pub fn update_surface_camera_transform(
 }
 
 /// Spawn and despawn the second OS window + surface camera based on SurfaceWindowActive.
+/// The camera is placed on RenderLayers::layer(1) so main-window overlays (layer 0) are not
+/// rendered in the surface window. Bodies and the surface mesh must also include layer 1 in
+/// their RenderLayers when this feature is activated.
 pub fn manage_surface_window(
     surface_active: Res<SurfaceWindowActive>,
     mut commands: Commands,
@@ -502,7 +514,10 @@ pub fn spawn_compass_labels(mut commands: Commands) {
 }
 
 /// N/E/S/W compass labels — kept hidden since the main window is always in orbit mode.
-/// The surface view renders in a separate OS window where UI nodes are not shown.
+/// Bevy UI nodes (Text + Node) only render in the primary window, not the surface OS window.
+/// TODO (Appendix A.1): replace these UI-node labels with a rendered 3-D horizon ring that
+/// lives in world space (or a screen-space canvas in the surface window) so they appear
+/// correctly in the second OS window alongside the sky view.
 pub fn update_surface_compass(mut labels: Query<&mut Visibility, With<CompassDir>>) {
     for mut v in labels.iter_mut() { *v = Visibility::Hidden; }
 }

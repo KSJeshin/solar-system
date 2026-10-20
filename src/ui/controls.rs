@@ -3,7 +3,7 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::time::constants::AU_M;
-use crate::camera::controller::{CameraFollowTarget, CameraMode, SurfaceLook, SurfaceWindowActive};
+use crate::camera::controller::{CameraFollowTarget, CameraMode, SurfaceWindowActive};
 use crate::information::{CurrentEclipseData, CurrentMoonPhase};
 use crate::rendering::orientation::EclipseShadowsVisible;
 use crate::observer::ObserverAltAz;
@@ -15,6 +15,7 @@ use crate::rendering::orientation::{
     OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible,
     TerminatorVisible, TropicsLatLinesVisible,
 };
+use crate::rendering::performance::PerformanceProfile;
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN, CustomMoonDistFactor, DisplayScaleMode};
 use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
 use crate::astronomy::time::{sim_time_to_date, SimTime};
@@ -31,7 +32,8 @@ use super::time::TooltipText;
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
-/// Brief timed message shown when an action is blocked (e.g. wrong scale mode for surface view).
+/// Brief timed message shown in the main window overlay (e.g. "feature under development").
+/// text is displayed for timer seconds then hidden. Re-used for any surface-camera notification.
 #[derive(Resource, Default)]
 pub struct SurfaceViewMessage {
     pub text: String,
@@ -41,6 +43,18 @@ pub struct SurfaceViewMessage {
 /// Marker for the notification overlay text node.
 #[derive(Component)]
 pub struct SurfaceNotificationText;
+
+/// Whether the developer metrics overlay (FPS / frame time) is visible.
+#[derive(Resource, Default)]
+pub struct DevMetricsVisible(pub bool);
+
+/// Marker for the dev-metrics overlay text node.
+#[derive(Component)]
+pub struct DevMetricsText;
+
+/// Button that sets a specific PerformanceProfile.
+#[derive(Component, Clone, Copy)]
+pub struct ProfileButton(pub PerformanceProfile);
 
 #[derive(Resource, Default)]
 pub struct ControlPanelCollapsed(pub bool);
@@ -537,6 +551,14 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                                 ));
                                 spawn_observer_slider_row(c, "Lat", ObserverSlider::Lat, 0.0);
                                 spawn_observer_slider_row(c, "Lon", ObserverSlider::Lon, 0.0);
+
+                                // ── Render Quality ────────────────────────────
+                                c.spawn((
+                                    Text::new("Render Quality"),
+                                    TextFont { font_size: 10.0, ..default() },
+                                    TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+                                ));
+                                spawn_profile_row(c);
                             });
 
                             // Controls tab (hidden initially)
@@ -553,6 +575,7 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                             .with_children(|c| {
                                 spawn_reset_section(c);
                                 spawn_controls_ref(c);
+                                spawn_dev_metrics_toggle(c);
                             });
 
                             // Info tab (hidden initially)
@@ -1085,6 +1108,88 @@ fn spawn_scale_mode_row(parent: &mut ChildBuilder) {
                     ));
                 });
             }
+        });
+}
+
+fn spawn_profile_row(parent: &mut ChildBuilder) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            ..default()
+        })
+        .with_children(|row| {
+            for (profile, tip) in [
+                (PerformanceProfile::Performance, "Performance: fewer gizmo segments for lower-end hardware"),
+                (PerformanceProfile::Balanced,    "Balanced: default quality (recommended)"),
+                (PerformanceProfile::High,         "High: smoother orbit rings for capable hardware"),
+            ] {
+                let active = profile == PerformanceProfile::Balanced;
+                row.spawn((
+                    Button,
+                    Node {
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() }),
+                    ProfileButton(profile),
+                    TooltipText(tip),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(profile.label()),
+                        TextFont { font_size: 10.0, ..default() },
+                        TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                    ));
+                });
+            }
+        });
+}
+
+/// Marker on the Dev Metrics toggle button.
+#[derive(Component)]
+pub struct DevMetricsToggleButton;
+
+/// Marker on the label text inside the Dev Metrics toggle button.
+#[derive(Component)]
+pub struct DevMetricsButtonLabel;
+
+fn spawn_dev_metrics_toggle(parent: &mut ChildBuilder) {
+    parent
+        .spawn(Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(4.0),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Text::new("Dev Metrics"),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
+            ));
+            row.spawn((
+                Button,
+                Node {
+                    padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(bg_tab_inactive()),
+                DevMetricsToggleButton,
+                TooltipText("Show FPS and frame time (F3)"),
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    Text::new("Off"),
+                    TextFont { font_size: 10.0, ..default() },
+                    TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                    DevMetricsButtonLabel,
+                ));
+            });
         });
 }
 
@@ -2008,24 +2113,26 @@ pub fn update_info_display(
 pub fn camera_mode_button_system(
     mut buttons: Query<(&Interaction, &CameraModeButton), Changed<Interaction>>,
     mut surface_active: ResMut<SurfaceWindowActive>,
-    mut surface_look: ResMut<SurfaceLook>,
-    scale_mode: Res<DisplayScaleMode>,
     mut msg: ResMut<SurfaceViewMessage>,
 ) {
     for (interaction, btn) in buttons.iter_mut() {
         if *interaction != Interaction::Pressed { continue; }
         match btn.0 {
             CameraMode::SurfaceObserver => {
-                if *scale_mode != DisplayScaleMode::True {
-                    msg.text = "Switch to True Scale before opening Surface Camera.".to_string();
-                    msg.timer = 3.5;
-                    return;
-                }
-                // Toggle the second window; main camera stays in orbit mode
-                surface_active.0 = !surface_active.0;
-                if surface_active.0 {
-                    *surface_look = SurfaceLook::default();
-                }
+                // DEFERRED: Surface Camera is under active development.
+                // The dual-window skeleton is in place (see camera/input.rs: manage_surface_window,
+                // update_surface_camera_transform, compute_surface_world_frame) but several
+                // Appendix A items must be completed before this feature is confirmed:
+                //   A.1 Horizon ring with cardinal markers
+                //   A.2 Hemispheric sky-dome sub-mode
+                //   A.3 Sun/Moon daily arc traces
+                //   A.4 Minimum FOV clamp raised to 30 degrees
+                //   A.5 Auto-hide overlays when surface mode is active
+                //   A.6 Eye height corrected to 1.005x radius
+                // When Appendix A is complete, remove this message and restore the
+                // toggle logic: surface_active.0 = !surface_active.0
+                msg.text = "Surface Camera - feature under development.".to_string();
+                msg.timer = 3.5;
             }
             CameraMode::Orbit => {
                 surface_active.0 = false;
@@ -2859,5 +2966,90 @@ pub fn surface_notification_system(
             msg.timer = 0.0;
             *vis = Visibility::Hidden;
         }
+    }
+}
+
+// ── Performance profile buttons ───────────────────────────────────────────────
+
+pub fn profile_button_system(
+    mut buttons: Query<(&Interaction, &ProfileButton), Changed<Interaction>>,
+    mut profile: ResMut<PerformanceProfile>,
+) {
+    for (interaction, btn) in buttons.iter_mut() {
+        if *interaction != Interaction::Pressed { continue; }
+        *profile = btn.0;
+    }
+}
+
+pub fn update_profile_ui(
+    profile: Res<PerformanceProfile>,
+    mut buttons: Query<(&ProfileButton, &mut BackgroundColor)>,
+) {
+    if !profile.is_changed() { return; }
+    for (btn, mut bg) in buttons.iter_mut() {
+        *bg = BackgroundColor(if btn.0 == *profile { bg_tab_active() } else { bg_tab_inactive() });
+    }
+}
+
+// ── Developer metrics overlay ─────────────────────────────────────────────────
+
+pub fn spawn_dev_metrics_overlay(mut commands: Commands) {
+    commands.spawn((
+        Text::new(""),
+        TextFont { font_size: 12.0, ..default() },
+        TextColor(Color::srgb(0.6, 1.0, 0.6)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(4.0),
+            left: Val::Px(4.0),
+            ..default()
+        },
+        ZIndex(600),
+        Visibility::Hidden,
+        DevMetricsText,
+    ));
+}
+
+pub fn update_dev_metrics(
+    diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
+    visible: Res<DevMetricsVisible>,
+    mut texts: Query<(&mut Text, &mut Visibility), With<DevMetricsText>>,
+) {
+    let Ok((mut text, mut vis)) = texts.get_single_mut() else { return };
+    if !visible.0 {
+        *vis = Visibility::Hidden;
+        return;
+    }
+    *vis = Visibility::Visible;
+    let fps = diagnostics
+        .get(&bevy::diagnostic::FrameTimeDiagnosticsPlugin::FPS)
+        .and_then(|d| d.smoothed())
+        .unwrap_or(0.0);
+    let ms = diagnostics
+        .get(&bevy::diagnostic::FrameTimeDiagnosticsPlugin::FRAME_TIME)
+        .and_then(|d| d.smoothed())
+        .unwrap_or(0.0);
+    text.0 = format!("{fps:.0} fps  {ms:.1} ms");
+}
+
+/// Toggle dev metrics with F3 key or the button in the Controls tab.
+pub fn dev_metrics_toggle_system(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut buttons: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<DevMetricsToggleButton>)>,
+    mut labels: Query<&mut Text, With<DevMetricsButtonLabel>>,
+    mut visible: ResMut<DevMetricsVisible>,
+) {
+    let key_pressed = keys.just_pressed(KeyCode::F3);
+    let btn_pressed = buttons.iter_mut().any(|(i, _)| *i == Interaction::Pressed);
+
+    if !key_pressed && !btn_pressed { return; }
+
+    visible.0 = !visible.0;
+
+    for (_, mut bg) in buttons.iter_mut() {
+        *bg = BackgroundColor(if visible.0 { bg_tab_active() } else { bg_tab_inactive() });
+    }
+    if let Ok(mut t) = labels.get_single_mut() {
+        t.0 = if visible.0 { "On" } else { "Off" }.to_string();
     }
 }

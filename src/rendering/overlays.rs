@@ -36,6 +36,7 @@ pub fn draw_orbit_trails(
     scale: Res<ScaleConfig>,
     model_kind: Res<SimModelKind>,
     overrides: Res<ExperimentOverrides>,
+    segs: Res<crate::rendering::performance::GizmoSegments>,
 ) {
     let show_orbits = orbits_visible.0;
     let show_lines  = body_lines_visible.0;
@@ -70,14 +71,14 @@ pub fn draw_orbit_trails(
         let e = overrides.eccentricity as f32;
         let peri_dir  = Vec3::new( w.cos(), 0.0, -w.sin());
         let minor_dir = Vec3::new(-w.sin(), 0.0, -w.cos()); // CCW from above (+Y) in ecliptic XZ plane
-        draw_ellipse_orbit(&mut gizmos, sun_pos, peri_dir, minor_dir, a, e, 2880,
+        draw_ellipse_orbit(&mut gizmos, sun_pos, peri_dir, minor_dir, a, e, segs.orbit_major,
             Color::srgba(0.30, 0.48, 0.82, 0.30));
         draw_ellipse_arrow(&mut gizmos, sun_pos, peri_dir, minor_dir, a, e, PI * 0.75,
             Color::srgba(0.40, 0.58, 0.92, 0.70));
     } else {
         let earth_r      = (state.earth.position_m - state.sun.position_m).length();
         let earth_r_disp = (earth_r * scale.display_per_m) as f32;
-        draw_ring(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp, 2880,
+        draw_ring(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp, segs.orbit_major,
             Color::srgba(0.30, 0.48, 0.82, 0.30));
         draw_orbit_arrow(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp,
             PI * 0.75, Color::srgba(0.40, 0.58, 0.92, 0.70));
@@ -108,7 +109,7 @@ pub fn draw_orbit_trails(
         let mz_e =  cos_w * sin_i;
         let minor_dir = Vec3::new(mx_e, mz_e, -my_e).normalize();
 
-        draw_ellipse_orbit(&mut gizmos, earth_pos, peri_dir, minor_dir, a, e, 360,
+        draw_ellipse_orbit(&mut gizmos, earth_pos, peri_dir, minor_dir, a, e, segs.orbit_minor,
             Color::srgba(0.50, 0.50, 0.68, 0.25));
         draw_ellipse_arrow(&mut gizmos, earth_pos, peri_dir, minor_dir, a, e, PI * 0.75,
             Color::srgba(0.60, 0.60, 0.78, 0.65));
@@ -116,7 +117,7 @@ pub fn draw_orbit_trails(
         let moon_r      = (state.moon.position_m - state.earth.position_m).length();
         let moon_r_disp = (moon_r * scale.display_per_m * scale.moon_distance_factor) as f32;
         let moon_normal = moon_orbit_normal_bevy_with(overrides.moon_inclination_rad() as f32);
-        draw_ring(&mut gizmos, earth_pos, moon_normal, moon_r_disp, 360,
+        draw_ring(&mut gizmos, earth_pos, moon_normal, moon_r_disp, segs.orbit_minor,
             Color::srgba(0.50, 0.50, 0.68, 0.25));
         draw_orbit_arrow(&mut gizmos, earth_pos, moon_normal, moon_r_disp,
             PI * 0.75, Color::srgba(0.60, 0.60, 0.78, 0.65));

@@ -26,6 +26,7 @@ impl BodyRegistry {
     }
 
     /// Load Sun, Earth and Moon from the given data directory.
+    /// Caller is responsible for resolving the path; see Phase 16 packaging notes in persistence/mod.rs.
     pub fn load_default_bodies(data_dir: &Path) -> Result<Self, ConfigError> {
         let mut reg = Self::new();
         // Load in hierarchy order: parent before child.

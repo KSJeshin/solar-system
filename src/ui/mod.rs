@@ -5,19 +5,23 @@ pub mod time;
 
 use controls::{
     body_size_slider_interaction, camera_follow_button_system, camera_mode_button_system,
-    control_panel_toggle, custom_dist_slider_interaction, experiment_reset_button_system,
+    control_panel_toggle, custom_dist_slider_interaction, dev_metrics_toggle_system,
+    experiment_reset_button_system,
     experiment_slider_interaction, help_scroll_system, model_kind_button_system,
     moon_mode_button_system, moon_period_slider_interaction, observer_slider_interaction,
-    reset_button_system, save_load_button_system, scale_mode_button_system, spawn_control_panel,
-    spawn_surface_notification, surface_mode_button_system, surface_notification_system,
+    profile_button_system, reset_button_system, save_load_button_system, scale_mode_button_system,
+    spawn_control_panel, spawn_dev_metrics_overlay, spawn_surface_notification,
+    surface_mode_button_system, surface_notification_system,
     tab_button_system, toggle_button_system,
     update_body_size_ui, update_camera_follow_ui, update_camera_mode_ui,
-    update_control_panel_visibility, update_custom_dist_ui, update_experiment_slider_ui,
+    update_control_panel_visibility, update_custom_dist_ui, update_dev_metrics,
+    update_experiment_slider_ui,
     update_info_display, update_model_kind_ui, update_moon_rotation_ui,
-    update_observer_slider_ui, update_save_browser_ui, update_scale_mode_ui,
+    update_observer_slider_ui, update_profile_ui, update_save_browser_ui, update_scale_mode_ui,
     update_surface_mode_ui, update_tab_display, update_toggle_buttons,
-    ActiveControlTab, ControlPanelCollapsed, DraggingBodySlider, DraggingCustomDist,
-    DraggingExperimentSlider, DraggingMoonPeriod, DraggingObserverSlider, SurfaceViewMessage,
+    ActiveControlTab, ControlPanelCollapsed, DevMetricsVisible, DraggingBodySlider,
+    DraggingCustomDist, DraggingExperimentSlider, DraggingMoonPeriod, DraggingObserverSlider,
+    SurfaceViewMessage,
 };
 use time::{
     bottom_panel_toggle, button_hover_system, clock_button_system,
@@ -38,6 +42,7 @@ impl Plugin for UiPlugin {
         app.init_resource::<BottomPanelCollapsed>()
             .init_resource::<ControlPanelCollapsed>()
             .init_resource::<SurfaceViewMessage>()
+            .init_resource::<DevMetricsVisible>()
             .init_resource::<ActiveControlTab>()
             .init_resource::<DraggingBodySlider>()
             .init_resource::<DraggingMoonPeriod>()
@@ -50,7 +55,8 @@ impl Plugin for UiPlugin {
             .init_resource::<SurfacePanelCollapsed>()
             .init_resource::<SurfacePanelEntities>()
             .init_resource::<DraggingSurfaceTimeSlider>()
-            .add_systems(Startup, (spawn_time_ui, spawn_control_panel, spawn_tooltip, spawn_surface_notification))
+            .add_systems(Startup, (spawn_time_ui, spawn_control_panel, spawn_tooltip,
+                spawn_surface_notification, spawn_dev_metrics_overlay))
             .add_systems(
                 Update,
                 (
@@ -122,6 +128,12 @@ impl Plugin for UiPlugin {
             )
             .add_systems(Update, save_load_button_system)
             .add_systems(Update, surface_notification_system)
+            .add_systems(Update, (
+                profile_button_system,
+                update_profile_ui.after(profile_button_system),
+                dev_metrics_toggle_system,
+                update_dev_metrics,
+            ))
             .add_systems(
                 Update,
                 manage_surface_panel

@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 
 use crate::astronomy::AstronomyPlugin;
 use crate::bodies::BodiesPlugin;
@@ -19,10 +20,12 @@ pub fn run() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Solar System Learning Simulator".into(),
+                resizable: true,
                 ..default()
             }),
             ..default()
         }))
+        .add_plugins(FrameTimeDiagnosticsPlugin)
         .add_plugins((
             CorePlugin,
             BodiesPlugin,
@@ -38,5 +41,20 @@ pub fn run() {
             UiPlugin,
             PersistencePlugin,
         ))
+        .add_systems(Update, toggle_fullscreen)
         .run();
+}
+
+/// F11 toggles between windowed and borderless fullscreen (cross-platform).
+fn toggle_fullscreen(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    if !keys.just_pressed(KeyCode::F11) { return; }
+    let Ok(mut win) = windows.get_single_mut() else { return };
+    win.mode = match win.mode {
+        bevy::window::WindowMode::Windowed =>
+            bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current),
+        _ => bevy::window::WindowMode::Windowed,
+    };
 }
