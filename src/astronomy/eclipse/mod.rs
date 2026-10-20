@@ -1,6 +1,6 @@
 use bevy::math::DVec3;
 use crate::astronomy::time::constants::{
-    EARTH_RADIUS_M, MOON_RADIUS_M, SUN_RADIUS_M,
+    EARTH_EQUATORIAL_RADIUS_M, EARTH_RADIUS_M, MOON_RADIUS_M, SUN_RADIUS_M,
 };
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -75,6 +75,10 @@ pub struct EclipseData {
     /// Eclipse magnitude: fraction of Sun's diameter covered (solar) or
     /// fraction of Moon's diameter inside Earth's umbra (lunar). 0..=1+.
     pub magnitude: f64,
+    /// Perpendicular distance from Moon centre to the Sun-Earth axis,
+    /// in units of Earth's equatorial radius. Matches the NASA catalog
+    /// convention: 0 = perfect alignment, >1 = outside Earth's disc.
+    pub gamma: f64,
     /// Moon's shadow cone (for solar eclipse visualisation).
     pub moon_shadow: ShadowCone,
     /// Earth's shadow cone (for lunar eclipse visualisation).
@@ -96,6 +100,7 @@ impl Default for EclipseData {
             sun_ang_radius_rad: 0.0,
             moon_ang_radius_rad: 0.0,
             magnitude: 0.0,
+            gamma: 0.0,
             moon_shadow: dummy_cone,
             earth_shadow: dummy_cone,
         }
@@ -170,6 +175,13 @@ pub fn compute_eclipse(
     let moon_ang = (MOON_RADIUS_M / d_moon).asin();
     let sep = earth_to_sun.normalize().dot(earth_to_moon.normalize()).clamp(-1.0, 1.0).acos();
 
+    // ── Gamma: perpendicular distance Moon→Sun-Earth axis (Earth equatorial radii) ──
+    // Computed here so it's available for both solar and lunar classification.
+    let sun_dir = earth_to_sun / d_sun;
+    let moon_along_sun = earth_to_moon.dot(sun_dir);
+    let moon_perp = earth_to_moon - sun_dir * moon_along_sun;
+    let gamma = moon_perp.length() / EARTH_EQUATORIAL_RADIUS_M;
+
     // ── Solar eclipse check ───────────────────────────────────────────────────
     // Moon must be between Earth and Sun: dot(earth→moon, earth→sun) > 0
     let moon_between = earth_to_moon.dot(earth_to_sun) > 0.0
@@ -177,9 +189,14 @@ pub fn compute_eclipse(
 
     let solar_kind = if moon_between {
         if sep < (sun_ang - moon_ang).abs() {
-            // Moon fully covers Sun or Sun fully covers Moon
-            if moon_ang >= sun_ang { EclipseKind::SolarTotal }
-            else                    { EclipseKind::SolarAnnular }
+            // Discs fully overlap: classify by whether Moon's umbra tip reaches Earth.
+            // moon_shadow.umbra_tip_dist = distance from Moon centre to umbra tip.
+            // If that distance exceeds Earth-Moon distance, the tip has passed Earth → Total.
+            if moon_shadow.umbra_tip_dist > d_moon {
+                EclipseKind::SolarTotal
+            } else {
+                EclipseKind::SolarAnnular
+            }
         } else if sep < sun_ang + moon_ang {
             EclipseKind::SolarPartial
         } else if sep < sun_ang + moon_ang * 2.0 {
@@ -251,6 +268,7 @@ pub fn compute_eclipse(
         sun_ang_radius_rad: sun_ang,
         moon_ang_radius_rad: moon_ang,
         magnitude,
+        gamma,
         moon_shadow,
         earth_shadow,
     }
@@ -261,7 +279,9 @@ pub fn compute_eclipse(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::astronomy::time::constants::{AU_M, EARTH_SEMI_MAJOR_AXIS_M, MOON_SEMI_MAJOR_AXIS_M};
+    use crate::astronomy::time::constants::{
+        AU_M, EARTH_EQUATORIAL_RADIUS_M, EARTH_SEMI_MAJOR_AXIS_M, MOON_SEMI_MAJOR_AXIS_M,
+    };
 
     fn default_positions() -> (DVec3, DVec3, DVec3) {
         let sun   = DVec3::ZERO;
@@ -335,6 +355,54 @@ mod tests {
         let d_full = compute_eclipse(sun, earth, moon_full);
         assert_eq!(d_new.kind,  EclipseKind::None, "lateral new moon should not eclipse");
         assert_eq!(d_full.kind, EclipseKind::None, "lateral full moon should not eclipse");
+    }
+
+    #[test]
+    fn solar_eclipse_at_perigee_is_total() {
+        // Moon at perigee: umbra tip extends past Earth → Total
+        let a = MOON_SEMI_MAJOR_AXIS_M;
+        let e = 0.0549_f64;
+        let perigee = a * (1.0 - e);
+        let sun   = DVec3::ZERO;
+        let earth = DVec3::new(EARTH_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let moon  = earth - DVec3::new(perigee, 0.0, 0.0);
+        let data  = compute_eclipse(sun, earth, moon);
+        assert_eq!(data.kind, EclipseKind::SolarTotal,
+            "Moon at perigee should give SolarTotal, got {:?}", data.kind);
+    }
+
+    #[test]
+    fn solar_eclipse_at_apogee_is_annular() {
+        // Moon at apogee: umbra tip falls short of Earth → Annular
+        let a = MOON_SEMI_MAJOR_AXIS_M;
+        let e = 0.0549_f64;
+        let apogee = a * (1.0 + e);
+        let sun   = DVec3::ZERO;
+        let earth = DVec3::new(EARTH_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let moon  = earth - DVec3::new(apogee, 0.0, 0.0);
+        let data  = compute_eclipse(sun, earth, moon);
+        assert_eq!(data.kind, EclipseKind::SolarAnnular,
+            "Moon at apogee should give SolarAnnular, got {:?}", data.kind);
+    }
+
+    #[test]
+    fn gamma_zero_at_perfect_solar_alignment() {
+        let sun   = DVec3::ZERO;
+        let earth = DVec3::new(EARTH_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let moon  = earth - DVec3::new(MOON_SEMI_MAJOR_AXIS_M, 0.0, 0.0);
+        let data  = compute_eclipse(sun, earth, moon);
+        assert!(data.gamma < 1e-6,
+            "perfect solar alignment should have gamma ≈ 0, got {}", data.gamma);
+    }
+
+    #[test]
+    fn gamma_nonzero_at_quarter_moon() {
+        let (sun, earth, moon) = default_positions();
+        let data = compute_eclipse(sun, earth, moon);
+        // Moon at 90° elongation: perpendicular distance from Sun-Earth axis ≈ Moon semi-major axis
+        let expected_gamma = MOON_SEMI_MAJOR_AXIS_M / EARTH_EQUATORIAL_RADIUS_M;
+        assert!((data.gamma - expected_gamma).abs() / expected_gamma < 0.01,
+            "quarter-moon gamma should be ~{expected_gamma:.1}, got {}", data.gamma);
     }
 
     #[test]

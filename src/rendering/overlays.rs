@@ -8,9 +8,8 @@ use crate::astronomy::model::body_state::BodyId;
 use crate::camera::controller::{MainCamera, SurfaceWindowActive};
 use crate::astronomy::time::constants::{
     EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_SEMI_MAJOR_AXIS_M, EARTH_SIDEREAL_YEAR_S,
-    MOON_ASCENDING_NODE_J2000_RAD,
     EARTH_ARG_PERIAPSIS_RAD,
-    MOON_SEMI_MAJOR_AXIS_M, MOON_ECCENTRICITY, MOON_ARG_PERIAPSIS_RAD,
+    MOON_SEMI_MAJOR_AXIS_M, MOON_ECCENTRICITY,
 };
 use crate::astronomy::time::SimTime;
 use bevy::math::DVec3;
@@ -87,9 +86,9 @@ pub fn draw_orbit_trails(
     // ── Moon orbit ────────────────────────────────────────────────────────────
     if realistic {
         // Full 3-D Keplerian ellipse from Ω (ascending node), i (inclination), ω (arg periapsis).
-        let big_w = MOON_ASCENDING_NODE_J2000_RAD as f32;
+        let big_w = state.moon_omega_rad as f32;
         let incl  = overrides.moon_inclination_rad() as f32;
-        let w     = MOON_ARG_PERIAPSIS_RAD as f32;
+        let w     = state.moon_arg_periapsis_rad as f32;
         let a     = (MOON_SEMI_MAJOR_AXIS_M * scale.display_per_m * scale.moon_distance_factor) as f32;
         let e     = MOON_ECCENTRICITY as f32;
 
@@ -116,7 +115,7 @@ pub fn draw_orbit_trails(
     } else {
         let moon_r      = (state.moon.position_m - state.earth.position_m).length();
         let moon_r_disp = (moon_r * scale.display_per_m * scale.moon_distance_factor) as f32;
-        let moon_normal = moon_orbit_normal_bevy_with(overrides.moon_inclination_rad() as f32);
+        let moon_normal = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, state.moon_omega_rad as f32);
         draw_ring(&mut gizmos, earth_pos, moon_normal, moon_r_disp, segs.orbit_minor,
             Color::srgba(0.50, 0.50, 0.68, 0.25));
         draw_orbit_arrow(&mut gizmos, earth_pos, moon_normal, moon_r_disp,
@@ -124,14 +123,13 @@ pub fn draw_orbit_trails(
     }
 }
 
-/// Moon orbital plane normal in Bevy world space given inclination `i` (radians).
+/// Moon orbital plane normal in Bevy world space given inclination `i` and ascending node `omega` (radians).
 ///
 /// Ecliptic frame: normal = R_z(Ω) · R_x(i) · Z_ecl
 ///   = (sin i · sin Ω,  −sin i · cos Ω,  cos i)_ecl
 /// After ecliptic→Bevy permutation (x,y,z)_ecl → (x, z, −y)_bevy:
 ///   = (sin i · sin Ω,  cos i,  sin i · cos Ω)_bevy
-fn moon_orbit_normal_bevy_with(i: f32) -> Vec3 {
-    let omega = MOON_ASCENDING_NODE_J2000_RAD as f32;
+fn moon_orbit_normal_bevy(i: f32, omega: f32) -> Vec3 {
     Vec3::new(i.sin() * omega.sin(), i.cos(), i.sin() * omega.cos())
 }
 
@@ -437,14 +435,14 @@ pub fn draw_lunar_nodes(
     let state     = &sim_state.0;
     let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
     let a         = (MOON_SEMI_MAJOR_AXIS_M * scale.display_per_m * scale.moon_distance_factor) as f32;
-    let omega     = MOON_ASCENDING_NODE_J2000_RAD as f32;
+    let omega     = state.moon_omega_rad as f32;
     let node_dir  = Vec3::new(omega.cos(), 0.0, -omega.sin());
-    let moon_normal = moon_orbit_normal_bevy_with(overrides.moon_inclination_rad() as f32);
+    let moon_normal = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, omega);
 
     // Node distances — orbit equation r = a(1-e²)/(1+e·cos f).
     // Ascending node: f = -ω → cos f = cos ω;  Descending: f = π-ω → cos f = -cos ω.
     let (r_asc, r_desc) = if *model_kind == SimModelKind::Realistic {
-        let w            = MOON_ARG_PERIAPSIS_RAD as f32;
+        let w            = state.moon_arg_periapsis_rad as f32;
         let e            = MOON_ECCENTRICITY as f32;
         let one_minus_e2 = 1.0 - e * e;
         (a * one_minus_e2 / (1.0 + e * w.cos()),
@@ -483,9 +481,9 @@ pub fn update_lunar_node_plane_mesh(
     let a = (MOON_SEMI_MAJOR_AXIS_M * scale.display_per_m * scale.moon_distance_factor) as f32;
 
     if *model_kind == SimModelKind::Realistic {
-        let big_w = MOON_ASCENDING_NODE_J2000_RAD as f32;
+        let big_w = sim_state.0.moon_omega_rad as f32;
         let incl  = overrides.moon_inclination_rad() as f32;
-        let w     = MOON_ARG_PERIAPSIS_RAD as f32;
+        let w     = sim_state.0.moon_arg_periapsis_rad as f32;
         let e     = MOON_ECCENTRICITY as f32;
         let b     = a * (1.0 - e * e).sqrt();
 
@@ -510,7 +508,7 @@ pub fn update_lunar_node_plane_mesh(
             scale: Vec3::new(a, b, 1.0),
         };
     } else {
-        let moon_normal = moon_orbit_normal_bevy_with(overrides.moon_inclination_rad() as f32);
+        let moon_normal = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, sim_state.0.moon_omega_rad as f32);
         let aux   = if moon_normal.dot(Vec3::X).abs() < 0.9 { Vec3::X } else { Vec3::Z };
         let u_dir = moon_normal.cross(aux).normalize();
         let v_dir = moon_normal.cross(u_dir).normalize();
@@ -1205,9 +1203,9 @@ pub fn draw_moon_orbit_surface(
     let realistic = *model_kind == SimModelKind::Realistic;
 
     if realistic {
-        let big_w = MOON_ASCENDING_NODE_J2000_RAD as f32;
+        let big_w = state.moon_omega_rad as f32;
         let incl  = overrides.moon_inclination_rad() as f32;
-        let w     = MOON_ARG_PERIAPSIS_RAD as f32;
+        let w     = state.moon_arg_periapsis_rad as f32;
         let a     = (MOON_SEMI_MAJOR_AXIS_M * scale.display_per_m * scale.moon_distance_factor) as f32;
         let e     = MOON_ECCENTRICITY as f32;
 
@@ -1229,7 +1227,7 @@ pub fn draw_moon_orbit_surface(
     } else {
         let moon_r      = (state.moon.position_m - state.earth.position_m).length();
         let moon_r_disp = (moon_r * scale.display_per_m * scale.moon_distance_factor) as f32;
-        let moon_normal = moon_orbit_normal_bevy_with(overrides.moon_inclination_rad() as f32);
+        let moon_normal = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, state.moon_omega_rad as f32);
         draw_ring(&mut gizmos, earth_pos, moon_normal, moon_r_disp, 360,
             Color::srgba(0.50, 0.50, 0.85, 0.45));
     }

@@ -35,6 +35,16 @@ impl SimTime {
     pub fn to_jd(self) -> f64 {
         2_451_545.0 + self.days()
     }
+
+    /// Decimal year corresponding to this SimTime (e.g. 2025.5 for mid-2025).
+    pub fn decimal_year(self) -> f64 {
+        2000.0 + self.julian_years()
+    }
+
+    /// ΔT = TT − UT (seconds) at this SimTime, from the IAU/USNO polynomial.
+    pub fn delta_t(self) -> f64 {
+        super::constants::delta_t_seconds(self.decimal_year())
+    }
 }
 
 impl Add<f64> for SimTime {

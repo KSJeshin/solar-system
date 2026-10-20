@@ -10,8 +10,9 @@ use crate::astronomy::{
             EARTH_OBLIQUITY_RAD, EARTH_SEMI_MAJOR_AXIS_M, EARTH_SIDEREAL_DAY_S,
             EARTH_SIDEREAL_YEAR_S, MOON_ARG_PERIAPSIS_RAD, MOON_ASCENDING_NODE_J2000_RAD,
             MOON_ECCENTRICITY, MOON_INCLINATION_RAD, MOON_MEAN_ANOMALY_J2000_RAD,
-            MOON_SEMI_MAJOR_AXIS_M, MOON_SIDEREAL_PERIOD_S, SUN_OBLIQUITY_RAD,
-            SUN_SIDEREAL_ROTATION_S,
+            MOON_NODE_REGRESSION_RATE_DEG_PER_DAY, MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY,
+            MOON_SEMI_MAJOR_AXIS_M, MOON_SIDEREAL_PERIOD_S, SECONDS_PER_DAY,
+            SUN_OBLIQUITY_RAD, SUN_SIDEREAL_ROTATION_S,
         },
         SimTime,
     },
@@ -30,13 +31,21 @@ fn earth_elements() -> KeplerianElements {
     }
 }
 
-fn moon_elements() -> KeplerianElements {
+fn moon_elements(time: SimTime) -> KeplerianElements {
+    let t_days = time.seconds / SECONDS_PER_DAY;
+    let deg_to_rad = std::f64::consts::PI / 180.0;
+    // Ascending node regresses ~19.34°/yr (period 18.60 yr)
+    let omega_rad = MOON_ASCENDING_NODE_J2000_RAD
+        + MOON_NODE_REGRESSION_RATE_DEG_PER_DAY * t_days * deg_to_rad;
+    // Argument of perigee precesses ~40.66°/yr (period 8.85 yr)
+    let arg_periapsis_rad = MOON_ARG_PERIAPSIS_RAD
+        + MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY * t_days * deg_to_rad;
     KeplerianElements {
         semi_major_axis_m: MOON_SEMI_MAJOR_AXIS_M,
         eccentricity: MOON_ECCENTRICITY,
         inclination_rad: MOON_INCLINATION_RAD,
-        omega_rad: MOON_ASCENDING_NODE_J2000_RAD,
-        arg_periapsis_rad: MOON_ARG_PERIAPSIS_RAD,
+        omega_rad,
+        arg_periapsis_rad,
         mean_anomaly0_rad: MOON_MEAN_ANOMALY_J2000_RAD,
         epoch: SimTime::EPOCH,
         period_s: MOON_SIDEREAL_PERIOD_S,
@@ -118,7 +127,7 @@ impl AstronomyModel for RealisticModel {
         };
 
         // ── Moon ──────────────────────────────────────────────────────────────
-        let mut moon_elements = moon_elements();
+        let mut moon_elements = moon_elements(time);
         moon_elements.inclination_rad = self.params.moon_inclination_rad;
         let moon_pos_rel = keplerian_position(&moon_elements, time);
         let moon_pos = earth_pos + moon_pos_rel;
@@ -161,7 +170,14 @@ impl AstronomyModel for RealisticModel {
             orientation: moon_orientation,
         };
 
-        SimulationState { time, sun: sun_state, earth: earth_state, moon: moon_state }
+        SimulationState {
+            time,
+            sun: sun_state,
+            earth: earth_state,
+            moon: moon_state,
+            moon_omega_rad: moon_elements.omega_rad,
+            moon_arg_periapsis_rad: moon_elements.arg_periapsis_rad,
+        }
     }
 }
 
@@ -230,6 +246,33 @@ mod tests {
                 "day {days}: d = {d:.3e}, expected [{r_min:.3e}, {r_max:.3e}]"
             );
         }
+    }
+
+    #[test]
+    fn ascending_node_regresses_over_18_6_years() {
+        // One full nodal cycle = 6793.5 days; halfway should be ~180° change.
+        let half_cycle_days = 6793.5 / 2.0;
+        let e0 = moon_elements(SimTime::EPOCH);
+        let e1 = moon_elements(SimTime::from_days(half_cycle_days));
+        let delta_deg = (e1.omega_rad - e0.omega_rad).to_degrees();
+        // ~180° regression (negative) over half a cycle
+        assert!(
+            (delta_deg + 180.0).abs() < 1.0,
+            "half-cycle node change should be ~-180°, got {delta_deg:.2}°"
+        );
+    }
+
+    #[test]
+    fn perigee_precesses_over_8_85_years() {
+        // One full apsidal cycle = 3231.5 days; halfway should be ~180° change.
+        let half_cycle_days = 3231.5 / 2.0;
+        let e0 = moon_elements(SimTime::EPOCH);
+        let e1 = moon_elements(SimTime::from_days(half_cycle_days));
+        let delta_deg = (e1.arg_periapsis_rad - e0.arg_periapsis_rad).to_degrees();
+        assert!(
+            (delta_deg - 180.0).abs() < 1.0,
+            "half-cycle perigee change should be ~+180°, got {delta_deg:.2}°"
+        );
     }
 
     #[test]

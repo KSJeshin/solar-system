@@ -5,10 +5,14 @@ use bevy::render::{
     render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     view::RenderLayers,
 };
+use crate::astronomy::coordinates::observer_local_frame;
 use crate::astronomy::model::body_state::BodyId;
+use crate::astronomy::time::constants::EARTH_RADIUS_M;
 use crate::camera::controller::CameraFollowTarget;
 use crate::rendering::bodies::BodyMarker;
-use crate::rendering::scale::DisplayScaleMode;
+use crate::rendering::orientation::{ObserverLatDeg, ObserverLonDeg};
+use crate::rendering::scale::{DisplayScaleMode, ScaleConfig};
+use crate::simulation::state::CurrentSimState;
 
 const PHASE_SIZE: u32 = 160;
 
@@ -100,6 +104,10 @@ pub fn sync_moon_phase_camera(
     mut cam_q: Query<(&mut Transform, &mut Projection, &mut RenderLayers), With<MoonPhaseMiniCam>>,
     mut container_q: Query<&mut Visibility, With<MoonPhaseContainer>>,
     mut label_q: Query<&mut Text, With<MoonPhaseLabel>>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+    observer_lat: Res<ObserverLatDeg>,
+    observer_lon: Res<ObserverLonDeg>,
 ) {
     if let Ok(mut vis) = container_q.get_single_mut() {
         *vis = if visible.0 { Visibility::Visible } else { Visibility::Hidden };
@@ -120,10 +128,24 @@ pub fn sync_moon_phase_camera(
 
     let earth_phase_mode = *follow == CameraFollowTarget::Moon;
 
-    let (cam_pos, look_target, target_r, layer) = if earth_phase_mode {
-        (moon_pos, earth_pos, earth_r, RenderLayers::layer(4))
+    let (cam_pos, look_target, target_r, up, layer) = if earth_phase_mode {
+        // Earth-from-Moon: camera at Moon centre, no observer offset, fixed up.
+        (moon_pos, earth_pos, earth_r, Vec3::Y, RenderLayers::layer(4))
     } else {
-        (earth_pos, moon_pos, moon_r, RenderLayers::layer(3))
+        // Moon Phase: place camera on Earth's surface at the observer's lat/lon.
+        // observer_local_frame returns (zenith, north, east) in ecliptic J2000 frame.
+        let earth_orient = sim_state.0.earth.orientation;
+        let (zenith_ecl, north_ecl, _east) =
+            observer_local_frame(observer_lat.0, observer_lon.0, earth_orient);
+
+        // Ecliptic → Bevy coordinate permutation: (x, y, z)_ecl → (x, z, -y)_bevy
+        let zenith_bevy = Vec3::new(zenith_ecl.x as f32, zenith_ecl.z as f32, -zenith_ecl.y as f32);
+        let north_bevy  = Vec3::new(north_ecl.x  as f32, north_ecl.z  as f32, -north_ecl.y  as f32);
+
+        let earth_r_disp = (EARTH_RADIUS_M * scale.display_per_m) as f32;
+        let surface_pos  = earth_pos + zenith_bevy * earth_r_disp;
+
+        (surface_pos, moon_pos, moon_r, north_bevy, RenderLayers::layer(3))
     };
 
     let dist = (look_target - cam_pos).length().max(1e-6);
@@ -133,7 +155,7 @@ pub fn sync_moon_phase_camera(
     if let Ok((mut tf, mut proj, mut layers)) = cam_q.get_single_mut() {
         tf.translation = cam_pos;
         if (look_target - cam_pos).length_squared() > 1e-12 {
-            tf.look_at(look_target, Vec3::Y);
+            tf.look_at(look_target, up);
         }
         *proj = Projection::Perspective(PerspectiveProjection {
             fov,

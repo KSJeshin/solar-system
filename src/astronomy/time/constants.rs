@@ -86,3 +86,25 @@ pub const MOON_ARG_PERIAPSIS_RAD: f64 = 318.0634 * std::f64::consts::PI / 180.0;
 
 /// Moon mean anomaly at J2000.0 (radians) — M = L − Ω − ω = 218.3165° − 125.0445° − 318.0634°.
 pub const MOON_MEAN_ANOMALY_J2000_RAD: f64 = 135.209 * std::f64::consts::PI / 180.0;
+
+/// Moon ascending node regression rate (°/day). Negative = retrograde.
+/// One full regression cycle ≈ 6 793.5 days (18.60 years).
+/// Source: Chapront-Touzé & Chapront (1988), ELP 2000-82B.
+pub const MOON_NODE_REGRESSION_RATE_DEG_PER_DAY: f64 = -0.052_953_877;
+
+/// Moon argument-of-perigee precession rate (°/day). Positive = prograde.
+/// One full apsidal cycle ≈ 3 231.5 days (8.85 years).
+/// Source: Chapront-Touzé & Chapront (1988).
+pub const MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY: f64 = 0.111_404_016;
+
+/// Earth equatorial radius (m) — WGS-84.
+/// Used for eclipse gamma calculations (NASA convention: gamma in Earth equatorial radii).
+pub const EARTH_EQUATORIAL_RADIUS_M: f64 = 6_378_137.0;
+
+/// Compute ΔT = TT − UT (seconds) for a given decimal year, using the
+/// IAU/USNO polynomial valid for 2000–2050.
+/// Reference: Meeus, "Astronomical Algorithms" 2nd ed., chapter 10.
+pub fn delta_t_seconds(decimal_year: f64) -> f64 {
+    let u = decimal_year - 2000.0;
+    62.92 + 0.32217 * u + 0.005_589 * u * u
+}

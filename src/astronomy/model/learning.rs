@@ -7,9 +7,9 @@ use crate::astronomy::{
     time::{
         constants::{
             EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_OBLIQUITY_RAD, EARTH_SEMI_MAJOR_AXIS_M,
-            EARTH_SIDEREAL_DAY_S, EARTH_SIDEREAL_YEAR_S, MOON_ASCENDING_NODE_J2000_RAD,
-            MOON_INCLINATION_RAD, MOON_MEAN_LONGITUDE_J2000_RAD, MOON_SEMI_MAJOR_AXIS_M,
-            MOON_SIDEREAL_PERIOD_S, SUN_OBLIQUITY_RAD, SUN_SIDEREAL_ROTATION_S,
+            EARTH_SIDEREAL_DAY_S, EARTH_SIDEREAL_YEAR_S, MOON_ARG_PERIAPSIS_RAD,
+            MOON_ASCENDING_NODE_J2000_RAD, MOON_INCLINATION_RAD, MOON_MEAN_LONGITUDE_J2000_RAD,
+            MOON_SEMI_MAJOR_AXIS_M, MOON_SIDEREAL_PERIOD_S, SUN_OBLIQUITY_RAD, SUN_SIDEREAL_ROTATION_S,
         },
         SimTime,
     },
@@ -128,7 +128,14 @@ impl AstronomyModel for LearningModel {
             orientation: moon_orientation,
         };
 
-        SimulationState { time, sun: sun_state, earth: earth_state, moon: moon_state }
+        SimulationState {
+            time,
+            sun: sun_state,
+            earth: earth_state,
+            moon: moon_state,
+            moon_omega_rad: self.moon_orbit.omega_rad,
+            moon_arg_periapsis_rad: MOON_ARG_PERIAPSIS_RAD,
+        }
     }
 }
 

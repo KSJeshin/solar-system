@@ -28,6 +28,12 @@ pub struct SimulationState {
     pub sun: BodyState,
     pub earth: BodyState,
     pub moon: BodyState,
+    /// Moon longitude of ascending node Ω(t) in radians (ecliptic J2000 frame).
+    /// Regresses ~18.6-year cycle; time-varying in Realistic model.
+    pub moon_omega_rad: f64,
+    /// Moon argument of perigee ω(t) in radians (ecliptic J2000 frame).
+    /// Precesses ~8.85-year cycle; time-varying in Realistic model.
+    pub moon_arg_periapsis_rad: f64,
 }
 
 impl SimulationState {
