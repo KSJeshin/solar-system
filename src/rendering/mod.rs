@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 pub mod bodies;
 pub mod lighting;
+pub mod moon_phase;
 pub mod orientation;
 pub mod overlays;
 pub mod performance;
@@ -10,6 +11,9 @@ pub mod scale;
 use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, sync_surface_mode, update_labels, LabelsVisible, SurfaceMode};
 use lighting::{setup_lighting, sync_sun_light};
 use crate::camera::input::sync_display_origin;
+use moon_phase::{
+    spawn_moon_phase_overlay, sync_moon_phase_camera, sync_sun_phase_layers, MoonPhaseVisible,
+};
 use orientation::{
     spawn_orb_overlay, sync_orb_mini_camera, sync_orbit_plane_deps, update_orb_overlay_position,
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EclipseShadowsVisible,
@@ -67,6 +71,7 @@ impl Plugin for RenderingPlugin {
             .init_resource::<MoonPathVisible>()
             .init_resource::<MonthLabelsVisible>()
             .init_resource::<EclipseShadowsVisible>()
+            .init_resource::<MoonPhaseVisible>()
             .add_systems(
                 Startup,
                 (
@@ -74,6 +79,7 @@ impl Plugin for RenderingPlugin {
                     spawn_bodies,
                     spawn_labels,
                     spawn_orb_overlay,
+                    spawn_moon_phase_overlay,
                     configure_surface_view_gizmos,
                     spawn_month_labels,
                     spawn_umbra_cones,
@@ -84,6 +90,7 @@ impl Plugin for RenderingPlugin {
             .add_systems(Update, sync_scale_config.before(sync_body_transforms))
             .add_systems(Update, sync_orbit_plane_deps)
             .add_systems(Update, update_orb_overlay_position)
+            .add_systems(Update, sync_sun_phase_layers)
             // sync_body_transforms must run after sync_display_origin so body positions and the
             // floating origin are always derived from the same evaluate_model output.
             .add_systems(Update, (sync_body_transforms, sync_sun_light, update_labels, sync_surface_mode,
@@ -93,6 +100,7 @@ impl Plugin for RenderingPlugin {
                 PostUpdate,
                 (
                     sync_orb_mini_camera,
+                    sync_moon_phase_camera,
                     draw_orbit_trails,
                     draw_rotation_axes,
                     draw_equators,

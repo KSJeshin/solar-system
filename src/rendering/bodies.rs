@@ -78,10 +78,12 @@ pub fn spawn_bodies(
     let earth_mat = match *mode { SurfaceMode::Plain => earth_plain.clone(), SurfaceMode::Featured => earth_featured.clone() };
     let moon_mat  = match *mode { SurfaceMode::Plain => moon_plain.clone(),  SurfaceMode::Featured => moon_featured.clone() };
 
-    let both_layers = RenderLayers::from_layers(&[0, 1]);
-    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(sun_mat.clone()),  Transform::from_scale(Vec3::splat(scale.sun_radius)),   BodyMarker(BodyId::Sun),   Name::new("Sun"),   both_layers.clone()));
-    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(earth_mat),        Transform::from_scale(Vec3::splat(scale.earth_radius)), BodyMarker(BodyId::Earth), Name::new("Earth"), both_layers.clone()));
-    commands.spawn((Mesh3d(sphere),        MeshMaterial3d(moon_mat),          Transform::from_scale(Vec3::splat(scale.moon_radius)),  BodyMarker(BodyId::Moon),  Name::new("Moon"),  both_layers));
+    let sun_layers   = RenderLayers::from_layers(&[0, 1]);
+    let earth_layers = RenderLayers::from_layers(&[0, 1, 4]);
+    let moon_layers  = RenderLayers::from_layers(&[0, 1, 3]);
+    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(sun_mat.clone()),  Transform::from_scale(Vec3::splat(scale.sun_radius)),   BodyMarker(BodyId::Sun),   Name::new("Sun"),   sun_layers));
+    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(earth_mat),        Transform::from_scale(Vec3::splat(scale.earth_radius)), BodyMarker(BodyId::Earth), Name::new("Earth"), earth_layers));
+    commands.spawn((Mesh3d(sphere),        MeshMaterial3d(moon_mat),          Transform::from_scale(Vec3::splat(scale.moon_radius)),  BodyMarker(BodyId::Moon),  Name::new("Moon"),  moon_layers));
 
     commands.insert_resource(BodyMaterials { sun: sun_mat, earth_plain, earth_featured, moon_plain, moon_featured });
 }
