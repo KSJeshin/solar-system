@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use crate::astronomy::time::SimTime;
 
-pub const SPEED_PRESETS: &[f64] = &[1.0, 1_000.0, 10_000.0, 100_000.0, 1_000_000.0];
+pub const SPEED_PRESETS: &[f64] = &[1.0, 1_000.0, 10_000.0, 40_000.0, 80_000.0, 100_000.0, 1_000_000.0];
 
 /// Set true by the camera while the user is actively orbiting (left-drag without Ctrl).
 #[derive(Resource, Default)]

@@ -18,14 +18,42 @@ use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode
 use crate::simulation::clock::MasterClock;
 use crate::learning::scenario::{ScenarioController, ScenarioId};
 
-// Relative to the working directory (correct for `cargo run` and for a packaged .app whose binary
-// is launched from the bundle's MacOS/ folder with CWD = bundle root, or analogously on Windows).
-// Phase 16 note: if the packager changes the CWD, replace these with
-//   std::env::current_exe().parent().parent().join("Resources/saves")  (macOS)
-//   std::env::current_exe().parent().join("saves")                     (Windows)
-const SAVES_DIR: &str = "saves";
-const PREFS_FILE: &str = "saves/prefs.json";
 const SCHEMA_VERSION: u32 = 1;
+
+/// Platform-aware save directory.
+///
+/// - **`cargo run`** (binary lives inside a `target/` tree): returns `./saves/` relative to CWD
+///   so saves stay next to the source tree with no side-effects on the developer's system.
+/// - **Packaged app**: returns the OS user-data directory so the read-only `.app` / `.exe`
+///   directory is never written to.
+///     - macOS:   `~/Library/Application Support/SolarSystemSimulator/saves/`
+///     - Windows: `%APPDATA%\SolarSystemSimulator\saves\`
+///     - Other:   `./saves/` fallback
+pub fn app_saves_dir() -> std::path::PathBuf {
+    let in_dev = std::env::current_exe()
+        .map(|p| p.components().any(|c| c.as_os_str() == "target"))
+        .unwrap_or(true);
+
+    if in_dev {
+        return std::path::PathBuf::from("saves");
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return std::path::PathBuf::from(home)
+            .join("Library/Application Support/SolarSystemSimulator/saves");
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return std::path::PathBuf::from(appdata)
+            .join(r"SolarSystemSimulator\saves");
+    }
+
+    std::path::PathBuf::from("saves")
+}
+
+fn prefs_path() -> PathBuf { app_saves_dir().join("prefs.json") }
 
 // ── Save state ────────────────────────────────────────────────────────────────
 
@@ -208,16 +236,16 @@ pub struct SavePrefs {
 }
 
 fn read_prefs() -> SavePrefs {
-    std::fs::read_to_string(PREFS_FILE)
+    std::fs::read_to_string(prefs_path())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-fn write_prefs(prefs: &SavePrefs) {
-    let _ = std::fs::create_dir_all(SAVES_DIR);
+pub fn write_prefs(prefs: &SavePrefs) {
+    let _ = std::fs::create_dir_all(app_saves_dir());
     if let Ok(s) = serde_json::to_string_pretty(prefs) {
-        let _ = std::fs::write(PREFS_FILE, s);
+        let _ = std::fs::write(prefs_path(), s);
     }
 }
 
@@ -250,7 +278,7 @@ pub struct PendingLoad(pub Option<Box<SaveState>>);
 // ── File I/O ──────────────────────────────────────────────────────────────────
 
 pub fn save_to_file(state: &SaveState, path: &Path) -> Result<(), String> {
-    let _ = std::fs::create_dir_all(SAVES_DIR);
+    let _ = std::fs::create_dir_all(app_saves_dir());
     serde_json::to_string_pretty(state)
         .map_err(|e| e.to_string())
         .and_then(|s| std::fs::write(path, s).map_err(|e| e.to_string()))
@@ -273,7 +301,7 @@ pub fn load_from_file(path: &Path) -> (SaveState, Option<String>) {
 }
 
 pub fn refresh_browser_list(browser: &mut SaveBrowserList) {
-    let dir = browser.dir.clone().unwrap_or_else(|| PathBuf::from(SAVES_DIR));
+    let dir = browser.dir.clone().unwrap_or_else(app_saves_dir);
     let _ = std::fs::create_dir_all(&dir);
     browser.files = std::fs::read_dir(&dir)
         .map(|rd| {

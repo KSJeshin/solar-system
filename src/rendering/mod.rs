@@ -11,12 +11,11 @@ use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, sync_surface_mode
 use lighting::{setup_lighting, sync_sun_light};
 use crate::camera::input::sync_display_origin;
 use orientation::{
-    configure_orientation_gizmos, draw_orientation_widget, spawn_orientation_labels,
-    sync_orbit_plane_deps,
+    spawn_orb_overlay, sync_orb_mini_camera, sync_orbit_plane_deps, update_orb_overlay_position,
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EclipseShadowsVisible,
     EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible,
     MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg,
-    ObserverVisible, OrientationBgGizmos, OrientationGizmos, OrientationVisible, OrbitsAutoEnabled,
+    ObserverVisible, OrientationVisible, OrbitsAutoEnabled,
     OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible,
     TerminatorVisible, TropicsLatLinesVisible,
 };
@@ -36,9 +35,7 @@ pub struct RenderingPlugin;
 
 impl Plugin for RenderingPlugin {
     fn build(&self, app: &mut App) {
-        app.init_gizmo_group::<OrientationGizmos>()
-            .init_gizmo_group::<OrientationBgGizmos>()
-            .init_gizmo_group::<SurfaceViewGizmos>()
+        app.init_gizmo_group::<SurfaceViewGizmos>()
             .init_resource::<PerformanceProfile>()
             .init_resource::<GizmoSegments>()
             .init_resource::<ScaleConfig>()
@@ -76,8 +73,7 @@ impl Plugin for RenderingPlugin {
                     setup_lighting,
                     spawn_bodies,
                     spawn_labels,
-                    spawn_orientation_labels,
-                    configure_orientation_gizmos,
+                    spawn_orb_overlay,
                     configure_surface_view_gizmos,
                     spawn_month_labels,
                     spawn_umbra_cones,
@@ -87,6 +83,7 @@ impl Plugin for RenderingPlugin {
             .add_systems(Update, sync_gizmo_segments)
             .add_systems(Update, sync_scale_config.before(sync_body_transforms))
             .add_systems(Update, sync_orbit_plane_deps)
+            .add_systems(Update, update_orb_overlay_position)
             // sync_body_transforms must run after sync_display_origin so body positions and the
             // floating origin are always derived from the same evaluate_model output.
             .add_systems(Update, (sync_body_transforms, sync_sun_light, update_labels, sync_surface_mode,
@@ -95,7 +92,7 @@ impl Plugin for RenderingPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    draw_orientation_widget,
+                    sync_orb_mini_camera,
                     draw_orbit_trails,
                     draw_rotation_axes,
                     draw_equators,

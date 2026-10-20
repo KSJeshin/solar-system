@@ -1,8 +1,11 @@
-use std::f32::consts::TAU;
 use bevy::prelude::*;
-use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore};
-use bevy::window::PrimaryWindow;
-use crate::camera::controller::{MainCamera, OrbitCamera};
+use bevy::render::{
+    camera::{Camera, ClearColorConfig, RenderTarget},
+    render_asset::RenderAssetUsages,
+    render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
+    view::RenderLayers,
+};
+use crate::camera::controller::OrbitCamera;
 
 // ── Per-frame visibility toggles ─────────────────────────────────────────────
 
@@ -133,195 +136,164 @@ pub struct MonthLabel(pub u8);
 pub struct RightPanelPx(pub f32);
 impl Default for RightPanelPx { fn default() -> Self { Self(256.0) } }
 
-// ── Custom gizmo groups ───────────────────────────────────────────────────────
+// ── New viewport-corner overlay orb ──────────────────────────────────────────
 
-/// Orb lines — depth_bias = -1.0 (always in front of all 3-D geometry).
-#[derive(Default, Reflect, GizmoConfigGroup)]
-pub struct OrientationGizmos;
-
-/// Orb background disc — depth_bias = -0.9 (in front of scene, behind orb lines).
-#[derive(Default, Reflect, GizmoConfigGroup)]
-pub struct OrientationBgGizmos;
-
-// ── Label marker components ───────────────────────────────────────────────────
+const ORB_SIZE: u32 = 160;
+const ORB_CAM_DIST: f32 = 2.5;
+const ORB_RING_R: f32 = 0.65;
 
 #[derive(Component)]
-pub struct NorthLabel;
+pub struct OrientationOrbMiniCam;
 
 #[derive(Component)]
-pub struct SouthLabel;
+pub struct OrientationOrbOverlay;
 
-// ── Startup ───────────────────────────────────────────────────────────────────
-
-pub fn spawn_orientation_labels(mut commands: Commands) {
-    commands.spawn((
-        Text::new("N"),
-        TextFont { font_size: 11.0, ..default() },
-        TextColor(Color::srgb(0.55, 0.65, 1.0)),
-        Node { position_type: PositionType::Absolute, ..default() },
-        ZIndex(200),
-        Visibility::Hidden,
-        NorthLabel,
-    ));
-    commands.spawn((
-        Text::new("S"),
-        TextFont { font_size: 11.0, ..default() },
-        TextColor(Color::srgb(1.0, 0.5, 0.4)),
-        Node { position_type: PositionType::Absolute, ..default() },
-        ZIndex(200),
-        Visibility::Hidden,
-        SouthLabel,
-    ));
-}
-
-// ── System ────────────────────────────────────────────────────────────────────
-
-pub fn draw_orientation_widget(
-    mut gizmos:    Gizmos<OrientationGizmos>,
-    mut bg_gizmos: Gizmos<OrientationBgGizmos>,
-    orbit_cam: Res<OrbitCamera>,
-    camera_q: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+pub fn spawn_orb_overlay(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     right_panel_px: Res<RightPanelPx>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+) {
+    // Render-target image
+    let size = Extent3d { width: ORB_SIZE, height: ORB_SIZE, depth_or_array_layers: 1 };
+    let pixel_count = (ORB_SIZE * ORB_SIZE * 4) as usize;
+    let fill: Vec<u8> = (0..pixel_count).map(|i| match i % 4 {
+        0 => 10, 1 => 13, 2 => 23, _ => 255,
+    }).collect();
+    let mut rt_image = Image::new(size, TextureDimension::D2, fill, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    rt_image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING
+        | TextureUsages::COPY_DST
+        | TextureUsages::RENDER_ATTACHMENT;
+    let img_handle = images.add(rt_image);
+
+    let orb_layer = RenderLayers::layer(2);
+
+    // Mini camera — renders ONLY layer 2 to the off-screen image
+    commands.spawn((
+        Camera3d::default(),
+        Camera {
+            target: RenderTarget::Image(img_handle.clone().into()),
+            order: -1,
+            clear_color: ClearColorConfig::Custom(Color::srgb(0.04, 0.05, 0.09)),
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.0, ORB_CAM_DIST),
+        orb_layer.clone(),
+        OrientationOrbMiniCam,
+    ));
+
+    // Ring meshes — identical handle, different transforms
+    let ring_mesh = meshes.add(Annulus::new(ORB_RING_R - 0.04, ORB_RING_R).mesh().resolution(64));
+
+    // Ecliptic equatorial ring: Annulus default = XY plane (normal +Z); rotate to XZ plane (normal +Y)
+    commands.spawn((
+        Mesh3d(ring_mesh.clone()),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(0.55, 0.70, 1.0, 0.9),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            ..default()
+        })),
+        Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+        orb_layer.clone(),
+    ));
+
+    // 0° meridian ring: XY plane (normal +Z) — identity transform
+    commands.spawn((
+        Mesh3d(ring_mesh.clone()),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 0.82, 0.28, 0.75),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            ..default()
+        })),
+        Transform::default(),
+        orb_layer.clone(),
+    ));
+
+    // 90° meridian ring: YZ plane (normal +X) — rotate 90° around Y
+    commands.spawn((
+        Mesh3d(ring_mesh),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(0.50, 0.55, 0.75, 0.50),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            ..default()
+        })),
+        Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+        orb_layer.clone(),
+    ));
+
+    // Pole markers
+    let pole_r = 0.06_f32;
+    let pole_mesh = meshes.add(Sphere::new(pole_r).mesh());
+    commands.spawn((
+        Mesh3d(pole_mesh.clone()),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.55, 0.65, 1.0),
+            unlit: true,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, ORB_RING_R + pole_r, 0.0),
+        orb_layer.clone(),
+    ));
+    commands.spawn((
+        Mesh3d(pole_mesh),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.50, 0.42),
+            unlit: true,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, -(ORB_RING_R + pole_r), 0.0),
+        orb_layer,
+    ));
+
+    // UI overlay node — absolutely positioned at top-right of the 3D viewport
+    let sz = ORB_SIZE as f32;
+    commands.spawn((
+        ImageNode::new(img_handle),
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(right_panel_px.0 + 8.0),
+            top: Val::Px(8.0),
+            width: Val::Px(sz),
+            height: Val::Px(sz),
+            ..default()
+        },
+        ZIndex(100),
+        OrientationOrbOverlay,
+    ));
+}
+
+/// Sync the mini camera's transform to OrbitCamera orientation every PostUpdate.
+pub fn sync_orb_mini_camera(
+    orbit_cam: Res<OrbitCamera>,
     visible: Res<OrientationVisible>,
-    mut north_q: Query<(&mut Node, &mut Visibility), (With<NorthLabel>, Without<SouthLabel>)>,
-    mut south_q: Query<(&mut Node, &mut Visibility), (With<SouthLabel>, Without<NorthLabel>)>,
+    mut cam_q: Query<&mut Transform, With<OrientationOrbMiniCam>>,
+    mut overlay_q: Query<&mut Visibility, With<OrientationOrbOverlay>>,
 ) {
-    if !visible.0 {
-        if let Ok((_, mut v)) = north_q.get_single_mut() { *v = Visibility::Hidden; }
-        if let Ok((_, mut v)) = south_q.get_single_mut() { *v = Visibility::Hidden; }
-        return;
+    if let Ok(mut vis) = overlay_q.get_single_mut() {
+        *vis = if visible.0 { Visibility::Visible } else { Visibility::Hidden };
     }
-    let Ok((camera, cam_gt)) = camera_q.get_single() else { return };
-
-    let (_scale, rot, pos) = cam_gt.to_scale_rotation_translation();
-    let forward = rot * -Vec3::Z;
-    let right   = rot *  Vec3::X;
-    let up      = rot *  Vec3::Y;
-
-    // ── Orb centre: top-right of the available 3-D viewport ──────────────────
-    // Project a target pixel (corner of the area left of the right panel) into
-    // 3-D world space at depth 6 along the camera forward axis.
-    const MARGIN: f32 = 90.0; // pixels from the right/top edge of the 3-D area
-    const DEPTH:  f32 = 6.0;
-    let center = {
-        let fallback = pos + forward * DEPTH + right * 2.6 + up * 1.6;
-        if let Ok(window) = windows.get_single() {
-            let target_px = Vec2::new(
-                window.width() - right_panel_px.0 - MARGIN,
-                MARGIN,
-            );
-            if let Ok(ray) = camera.viewport_to_world(cam_gt, target_px) {
-                let dir = *ray.direction; // Dir3 derefs to Vec3
-                let t   = DEPTH / dir.dot(forward);
-                ray.origin + dir * t
-            } else {
-                fallback
-            }
-        } else {
-            fallback
-        }
-    };
-    let r = 0.155_f32; // compensates for 45°→25° FOV scale-up, then 0.85× original
-
-    // ── Background square ────────────────────────────────────────────────────
-    {
-        let sq       = r * 1.55; // half-side; covers N/S tips at r*1.32 with margin
-        let fill     = Color::srgba(0.04, 0.05, 0.09, 0.88);
-        let border_c = Color::srgba(0.22, 0.24, 0.38, 0.72);
-        // horizontal scan-lines for a filled appearance
-        for i in 0..=40_u32 {
-            let t     = i as f32 / 40.0;
-            let y_off = sq * (1.0 - 2.0 * t);
-            bg_gizmos.line(
-                center - right * sq + up * y_off,
-                center + right * sq + up * y_off,
-                fill,
-            );
-        }
-        // border
-        let tl = center - right * sq + up * sq;
-        let tr = center + right * sq + up * sq;
-        let br = center + right * sq - up * sq;
-        let bl = center - right * sq - up * sq;
-        bg_gizmos.line(tl, tr, border_c);
-        bg_gizmos.line(tr, br, border_c);
-        bg_gizmos.line(br, bl, border_c);
-        bg_gizmos.line(bl, tl, border_c);
-    }
-
-    // ── Orb lines ─────────────────────────────────────────────────────────────
-    let main_rot =
-        Quat::from_rotation_y(orbit_cam.yaw) * Quat::from_rotation_x(-orbit_cam.pitch);
-    let inv = main_rot.inverse();
-
-    let bright = Color::srgba(0.58, 0.62, 0.88, 0.92);
-    let dim    = Color::srgba(0.38, 0.40, 0.65, 0.58);
-
-    draw_circ(&mut gizmos, center, inv * Vec3::Y, r, 48, bright); // ecliptic equator
-    let lat_r = r * 0.707;
-    let lat_h = r * 0.707;
-    draw_circ(&mut gizmos, center + inv * Vec3::Y * lat_h, inv * Vec3::Y, lat_r, 32, dim);
-    draw_circ(&mut gizmos, center - inv * Vec3::Y * lat_h, inv * Vec3::Y, lat_r, 32, dim);
-
-    draw_circ(&mut gizmos, center, inv * Vec3::Z, r, 48, dim); // meridian 0°
-    draw_circ(&mut gizmos, center, inv * Vec3::X, r, 48, dim); // meridian 90°
-
-    let n3 = center + inv * Vec3::Y * (r * 1.32);
-    let s3 = center - inv * Vec3::Y * (r * 1.32);
-    gizmos.line(s3, n3, Color::srgb(0.52, 0.58, 1.00));
-    draw_circ(&mut gizmos, n3, inv * Vec3::Y, r * 0.08, 8, Color::srgb(0.55, 0.65, 1.00));
-    draw_circ(&mut gizmos, s3, inv * Vec3::Y, r * 0.08, 8, Color::srgb(1.00, 0.50, 0.42));
-
-    gizmos.line(center, center + inv * Vec3::X * (r * 1.18),
-        Color::srgba(1.0, 0.82, 0.28, 0.80));
-
-    // ── N / S label positions ─────────────────────────────────────────────────
-    let n_vp = camera.world_to_viewport(cam_gt, n3);
-    let s_vp = camera.world_to_viewport(cam_gt, s3);
-    match (n_vp, s_vp) {
-        (Ok(nv), Ok(sv)) => {
-            if let Ok((mut node, mut vis)) = north_q.get_single_mut() {
-                node.left = Val::Px(nv.x + 5.0);
-                node.top  = Val::Px(nv.y - 13.0);
-                *vis = Visibility::Visible;
-            }
-            if let Ok((mut node, mut vis)) = south_q.get_single_mut() {
-                node.left = Val::Px(sv.x + 5.0);
-                node.top  = Val::Px(sv.y + 2.0);
-                *vis = Visibility::Visible;
-            }
-        }
-        _ => {
-            if let Ok((_, mut v)) = north_q.get_single_mut() { *v = Visibility::Hidden; }
-            if let Ok((_, mut v)) = south_q.get_single_mut() { *v = Visibility::Hidden; }
-        }
+    if !visible.0 { return; }
+    if let Ok(mut tf) = cam_q.get_single_mut() {
+        let rot = Quat::from_rotation_y(orbit_cam.yaw) * Quat::from_rotation_x(-orbit_cam.pitch);
+        tf.translation = rot * Vec3::new(0.0, 0.0, ORB_CAM_DIST);
+        tf.rotation = rot;
     }
 }
 
-fn draw_circ<T: GizmoConfigGroup>(
-    gizmos: &mut Gizmos<T>,
-    center: Vec3,
-    normal: Vec3,
-    radius: f32,
-    segs: u32,
-    color: Color,
+/// Reposition the overlay when the right panel width changes.
+pub fn update_orb_overlay_position(
+    right_panel_px: Res<RightPanelPx>,
+    mut q: Query<&mut Node, With<OrientationOrbOverlay>>,
 ) {
-    let aux = if normal.dot(Vec3::X).abs() < 0.9 { Vec3::X } else { Vec3::Z };
-    let u = normal.cross(aux).normalize() * radius;
-    let v = normal.cross(u).normalize() * radius;
-    for i in 0..segs {
-        let t0 = i as f32 / segs as f32 * TAU;
-        let t1 = (i + 1) as f32 / segs as f32 * TAU;
-        gizmos.line(
-            center + u * t0.cos() + v * t0.sin(),
-            center + u * t1.cos() + v * t1.sin(),
-            color,
-        );
+    if !right_panel_px.is_changed() { return; }
+    if let Ok(mut node) = q.get_single_mut() {
+        node.right = Val::Px(right_panel_px.0 + 8.0);
     }
-}
-
-pub fn configure_orientation_gizmos(mut store: ResMut<GizmoConfigStore>) {
-    store.config_mut::<OrientationGizmos>().0.depth_bias   = -1.0;
-    store.config_mut::<OrientationBgGizmos>().0.depth_bias = -0.9;
 }

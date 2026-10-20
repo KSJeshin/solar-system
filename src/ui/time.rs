@@ -214,7 +214,7 @@ pub fn spawn_time_ui(mut commands: Commands) {
                             ))
                             .with_children(|b| {
                                 b.spawn((
-                                    Text::new("<<"),
+                                    Text::new("<>"),
                                     TextFont { font_size: 13.0, ..default() },
                                     TextColor(Color::WHITE),
                                 ));
@@ -259,7 +259,7 @@ pub fn spawn_time_ui(mut commands: Commands) {
                                 BackgroundColor(Color::srgb(0.22, 0.22, 0.28)),
                                 ClockButton::SpeedDown,
                                 HoverButton,
-                                TooltipText("Slower  (1x / 1Kx / 10Kx / 100Kx / 1Mx)"),
+                                TooltipText("Slower  (1x / 1Kx / 10Kx / 40Kx / 80Kx / 100Kx / 1Mx)"),
                             ))
                             .with_children(|b| {
                                 b.spawn((
@@ -295,7 +295,7 @@ pub fn spawn_time_ui(mut commands: Commands) {
                                 BackgroundColor(Color::srgb(0.22, 0.22, 0.28)),
                                 ClockButton::SpeedUp,
                                 HoverButton,
-                                TooltipText("Faster  (1x / 1Kx / 10Kx / 100Kx / 1Mx)"),
+                                TooltipText("Faster  (1x / 1Kx / 10Kx / 40Kx / 80Kx / 100Kx / 1Mx)"),
                             ))
                             .with_children(|b| {
                                 b.spawn((
@@ -796,18 +796,11 @@ pub fn update_time_ui(
         } else {
             format!("{:.0}x", sp)
         };
-        let prefix = if !clock.playing {
-            "|| "
-        } else if clock.direction < 0.0 {
-            "<< "
-        } else {
-            ""
-        };
-        *text = Text::new(format!("{}{}", prefix, sp_str));
+        *text = Text::new(sp_str);
     }
 
     if let Ok(mut text) = pp_q.get_single_mut() {
-        *text = Text::new(if clock.playing { "||" } else { "|>" });
+        *text = Text::new(if clock.playing { "||" } else if clock.direction < 0.0 { "<" } else { ">" });
     }
 
     let sim_s = clock.sim_time.seconds;
@@ -1198,7 +1191,7 @@ pub fn manage_surface_panel(
                             ))
                             .with_children(|b| {
                                 b.spawn((
-                                    Text::new("<<"),
+                                    Text::new("<>"),
                                     TextFont { font_size: 13.0, ..default() },
                                     TextColor(Color::WHITE),
                                 ));
@@ -1465,18 +1458,11 @@ pub fn update_surface_time_ui(
         } else {
             format!("{:.0}x", sp)
         };
-        let prefix = if !clock.playing {
-            "|| "
-        } else if clock.direction < 0.0 {
-            "<< "
-        } else {
-            ""
-        };
-        *text = Text::new(format!("{}{}", prefix, sp_str));
+        *text = Text::new(sp_str);
     }
 
     if let Ok(mut text) = pp_q.get_single_mut() {
-        *text = Text::new(if clock.playing { "||" } else { "|>" });
+        *text = Text::new(if clock.playing { "||" } else if clock.direction < 0.0 { "<" } else { ">" });
     }
 
     let sim_s = clock.sim_time.seconds;

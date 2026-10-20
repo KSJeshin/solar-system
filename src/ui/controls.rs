@@ -2797,11 +2797,7 @@ pub fn save_load_button_system(
                     refresh_browser_list(browser);
                     if let Some(d) = dir {
                         let prefs = crate::persistence::SavePrefs { last_save_dir: Some(d.to_string_lossy().to_string()) };
-                        // write_prefs is not pub — inline it
-                        let _ = std::fs::create_dir_all("saves");
-                        if let Ok(s) = serde_json::to_string_pretty(&prefs) {
-                            let _ = std::fs::write("saves/prefs.json", s);
-                        }
+                        crate::persistence::write_prefs(&prefs);
                     }
                     "Saved.".to_string()
                 }
