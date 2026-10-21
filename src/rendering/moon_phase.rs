@@ -23,7 +23,7 @@ const PHASE_CAM_FAR:  f32 = 2000.0;
 
 #[derive(Resource)]
 pub struct MoonPhaseVisible(pub bool);
-impl Default for MoonPhaseVisible { fn default() -> Self { Self(false) } }
+impl Default for MoonPhaseVisible { fn default() -> Self { Self(true) } }
 
 #[derive(Component)]
 pub struct MoonPhaseMiniCam;

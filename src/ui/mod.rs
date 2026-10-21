@@ -14,9 +14,11 @@ use controls::{
     surface_mode_button_system, surface_notification_system,
     tab_button_system, toggle_button_system,
     update_body_size_ui, update_camera_follow_ui, update_camera_mode_ui,
-    update_control_panel_visibility, update_custom_dist_ui, update_dev_metrics,
+    update_control_panel_visibility, update_custom_dist_ui, update_custom_dist_row_visibility,
+    update_dev_metrics,
     update_experiment_slider_ui,
-    update_info_display, update_model_kind_ui, update_moon_rotation_ui,
+    update_info_display, update_model_kind_ui, update_moon_period_row_visibility,
+    update_moon_rotation_ui,
     update_observer_slider_ui, update_profile_ui, update_save_browser_ui, update_scale_mode_ui,
     update_surface_mode_ui, update_tab_display, update_toggle_buttons,
     ActiveControlTab, ControlPanelCollapsed, DevMetricsVisible, DraggingBodySlider,
@@ -113,6 +115,8 @@ impl Plugin for UiPlugin {
                     update_scale_mode_ui.after(scale_mode_button_system),
                     custom_dist_slider_interaction,
                     update_custom_dist_ui.after(custom_dist_slider_interaction),
+                    update_custom_dist_row_visibility.after(scale_mode_button_system),
+                    update_moon_period_row_visibility.after(moon_mode_button_system),
                 ),
             )
             .add_systems(

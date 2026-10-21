@@ -256,6 +256,12 @@ pub struct CustomDistLabel;
 #[derive(Resource, Default)]
 pub struct DraggingCustomDist(pub bool);
 
+#[derive(Component)]
+pub struct CustomDistRow;
+
+#[derive(Component)]
+pub struct MoonPeriodRow;
+
 // ── Experiment tab ─────────────────────────────────────────────────────────────
 
 #[derive(Component, Clone, Copy, PartialEq)]
@@ -371,14 +377,14 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                             ..default()
                         })
                         .with_children(|tabs| {
-                            spawn_tab_button(tabs, ControlTab::View,    "View",  true);
-                            spawn_tab_button(tabs, ControlTab::Bodies,  "Body",  false);
-                            spawn_tab_button(tabs, ControlTab::Controls,"Keys",  false);
-                            spawn_tab_button(tabs, ControlTab::Info,    "Info",  false);
-                            spawn_tab_button(tabs, ControlTab::Help,    "Help",  false);
-                            spawn_tab_button(tabs, ControlTab::Learn,   "Learn", false);
-                            spawn_tab_button(tabs, ControlTab::Experiment, "Exp.", false);
-                            spawn_tab_button(tabs, ControlTab::Saves,      "Save", false);
+                            spawn_tab_button(tabs, ControlTab::View,       "View",  true);
+                            spawn_tab_button(tabs, ControlTab::Info,       "Info",  false);
+                            spawn_tab_button(tabs, ControlTab::Bodies,     "Body",  false);
+                            spawn_tab_button(tabs, ControlTab::Learn,      "Learn", false);
+                            spawn_tab_button(tabs, ControlTab::Experiment, "Exp.",  false);
+                            spawn_tab_button(tabs, ControlTab::Saves,      "Save",  false);
+                            spawn_tab_button(tabs, ControlTab::Controls,   "Keys",  false);
+                            spawn_tab_button(tabs, ControlTab::Help,       "Help",  false);
                         });
 
                     // ── Content area ──────────────────────────────────────────
@@ -400,27 +406,41 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                                 TabContent(ControlTab::View),
                             ))
                             .with_children(|c| {
-                                spawn_toggle_row(c, "Labels",     ToggleKind::Labels,      true,  "Show / hide body name labels");
-                                spawn_toggle_row(c, "Orient.",    ToggleKind::Orientation, true,  "Show / hide orientation widget");
-                                spawn_toggle_row(c, "Orbits",     ToggleKind::Orbits,      false, "Show / hide orbital path rings");
-                                spawn_toggle_row(c, "Body Lines", ToggleKind::BodyLines,   true,  "Show / hide connector lines");
-                                spawn_toggle_row(c, "Rot.Axes",   ToggleKind::RotAxes,     true,  "Show / hide rotation axes");
-                                spawn_toggle_row(c, "Equator",    ToggleKind::Equator,     false, "Show / hide equatorial circles");
-                                spawn_toggle_row(c, "Termintr",   ToggleKind::Terminator,  true,  "Show / hide day/night terminator ring");
-                                spawn_toggle_row(c, "Sun Rays",   ToggleKind::SunRays,     false, "Show / hide sunlight ray lines");
-                                spawn_toggle_row(c, "Observer",   ToggleKind::Observer,    true,  "Show / hide surface observer marker");
-                                spawn_toggle_row(c, "Inert.Ref",  ToggleKind::InertialRef, false, "Show / hide inertial reference direction (vernal equinox - L-02)");
-                                spawn_toggle_row(c, "Tropics",    ToggleKind::TropicsLatLines, false, "Show / hide Tropics of Cancer & Capricorn + polar circles");
-                                spawn_toggle_row(c, "GeoGrid",    ToggleKind::GeoGrid,         false, "Show / hide latitude/longitude grid on Earth");
-                                spawn_toggle_row(c, "Ecliptic",   ToggleKind::EclipticPlane,   false, "Show / hide ecliptic plane (Earth's orbital plane)");
-                                spawn_toggle_row(c, "Eq.Plane",   ToggleKind::EarthEqPlane,    false, "Show / hide Earth equatorial plane");
-                                spawn_toggle_row(c, "LunNodes",   ToggleKind::LunarNodes,      false, "Show / hide lunar ascending/descending node line");
-                                spawn_toggle_row(c, "Horizon",    ToggleKind::Horizon,         false, "Show / hide horizon ring at observer position");
-                                spawn_toggle_row(c, "Sun Path",   ToggleKind::SunPath,         false, "Show / hide Sun sky-path arc (+/-12 h)");
-                                spawn_toggle_row(c, "Moon Path",  ToggleKind::MoonPath,        false, "Show / hide Moon sky-path arc (+/-12 h)");
-                                spawn_toggle_row(c, "Months",     ToggleKind::MonthLabels,     false, "Show / hide month labels around Earth's orbit (L-03)");
-                                spawn_toggle_row(c, "Eclip.Shd", ToggleKind::EclipseShadows,  true,  "Show / hide umbra and penumbra shadow cones (L-08/L-09)");
-                                spawn_toggle_row(c, "PhaseVw",   ToggleKind::MoonPhase,       false, "Show / hide Moon phase overlay (top-left corner); shows Earth phase when following Moon");
+                                // Interface
+                                spawn_view_group_header(c, "Interface");
+                                spawn_toggle_row(c, "Labels",    ToggleKind::Labels,      true,  "Show / hide body name labels");
+                                spawn_toggle_row(c, "Orient.",   ToggleKind::Orientation, true,  "Show / hide orientation widget");
+                                spawn_toggle_row(c, "PhaseVw",   ToggleKind::MoonPhase,   true,  "Show / hide Moon phase overlay (top-left corner); shows Earth phase when following Moon");
+
+                                // Body geometry
+                                spawn_view_group_header(c, "Body geometry");
+                                spawn_toggle_row(c, "Equator",   ToggleKind::Equator,          false, "Show / hide equatorial circles");
+                                spawn_toggle_row(c, "GeoGrid",   ToggleKind::GeoGrid,           false, "Show / hide latitude/longitude grid on Earth");
+                                spawn_toggle_row(c, "Rot.Axes",  ToggleKind::RotAxes,           true,  "Show / hide rotation axes");
+                                spawn_toggle_row(c, "Termintr",  ToggleKind::Terminator,        true,  "Show / hide day/night terminator ring");
+                                spawn_toggle_row(c, "Tropics",   ToggleKind::TropicsLatLines,   false, "Show / hide Tropics of Cancer & Capricorn + polar circles");
+
+                                // Orbital geometry
+                                spawn_view_group_header(c, "Orbital geometry");
+                                spawn_toggle_row(c, "Body Lines", ToggleKind::BodyLines,    true,  "Show / hide connector lines");
+                                spawn_toggle_row(c, "Ecliptic",   ToggleKind::EclipticPlane, false, "Show / hide ecliptic plane (Earth's orbital plane)");
+                                spawn_toggle_row(c, "Eq.Plane",   ToggleKind::EarthEqPlane,  false, "Show / hide Earth equatorial plane");
+                                spawn_toggle_row(c, "Inert.Ref",  ToggleKind::InertialRef,   false, "Show / hide inertial reference direction (vernal equinox - L-02)");
+                                spawn_toggle_row(c, "LunNodes",   ToggleKind::LunarNodes,    false, "Show / hide lunar ascending/descending node line");
+                                spawn_toggle_row(c, "Months",     ToggleKind::MonthLabels,   false, "Show / hide month labels around Earth's orbit (L-03)");
+                                spawn_toggle_row(c, "Orbits",     ToggleKind::Orbits,        false, "Show / hide orbital path rings");
+
+                                // Illumination
+                                spawn_view_group_header(c, "Illumination");
+                                spawn_toggle_row(c, "Eclip.Shd",  ToggleKind::EclipseShadows, true,  "Show / hide umbra and penumbra shadow cones (L-08/L-09)");
+                                spawn_toggle_row(c, "Sun Rays",   ToggleKind::SunRays,        false, "Show / hide sunlight ray lines");
+
+                                // Observer / sky
+                                spawn_view_group_header(c, "Observer / sky");
+                                spawn_toggle_row(c, "Horizon",    ToggleKind::Horizon,   false, "Show / hide horizon ring at observer position");
+                                spawn_toggle_row(c, "Moon Path",  ToggleKind::MoonPath,  false, "Show / hide Moon sky-path arc (+/-12 h)");
+                                spawn_toggle_row(c, "Observer",   ToggleKind::Observer,  true,  "Show / hide surface observer marker");
+                                spawn_toggle_row(c, "Sun Path",   ToggleKind::SunPath,   false, "Show / hide Sun sky-path arc (+/-12 h)");
                             });
 
                             // Bodies tab (hidden initially)
@@ -518,15 +538,6 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                                         });
                                     }
                                 });
-                                c.spawn((
-                                    Text::new("Body Sizes  (0.2x - 2.0x)"),
-                                    TextFont { font_size: 10.0, ..default() },
-                                    TextColor(Color::srgba(0.55, 0.55, 0.68, 0.9)),
-                                ));
-                                spawn_body_size_row(c, "Sun  ", BodySizeSlider::Sun,   1.0);
-                                spawn_body_size_row(c, "Earth", BodySizeSlider::Earth, 1.0);
-                                spawn_body_size_row(c, "Moon ", BodySizeSlider::Moon,  1.0);
-
                                 c.spawn((
                                     Text::new("Moon Rotation"),
                                     TextFont { font_size: 10.0, ..default() },
@@ -742,6 +753,15 @@ fn spawn_tab_button(parent: &mut ChildBuilder, tab: ControlTab, label: &str, act
         });
 }
 
+fn spawn_view_group_header(parent: &mut ChildBuilder, title: &str) {
+    parent.spawn((
+        Text::new(title),
+        TextFont { font_size: 9.0, ..default() },
+        TextColor(Color::srgba(0.45, 0.60, 0.80, 0.75)),
+        Node { margin: UiRect::top(Val::Px(3.0)), ..default() },
+    ));
+}
+
 fn spawn_toggle_row(parent: &mut ChildBuilder, label: &str, kind: ToggleKind, initial: bool, tooltip: &'static str) {
     parent
         .spawn(Node {
@@ -886,11 +906,15 @@ fn spawn_moon_period_row(parent: &mut ChildBuilder) {
     let initial_frac = ((DEFAULT_PERIOD_DAYS - MIN_DAYS) / (MAX_DAYS - MIN_DAYS)) as f32;
 
     parent
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(3.0),
-            ..default()
-        })
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(3.0),
+                display: Display::None,
+                ..default()
+            },
+            MoonPeriodRow,
+        ))
         .with_children(|col| {
             col.spawn(Node {
                 flex_direction: FlexDirection::Row,
@@ -1203,11 +1227,15 @@ fn spawn_custom_dist_row(parent: &mut ChildBuilder) {
     let initial_frac = ((DEFAULT_FACTOR - MIN_FACTOR) / (MAX_FACTOR - MIN_FACTOR)) as f32;
 
     parent
-        .spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(3.0),
-            ..default()
-        })
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(3.0),
+                display: Display::None,
+                ..default()
+            },
+            CustomDistRow,
+        ))
         .with_children(|col| {
             col.spawn(Node {
                 flex_direction: FlexDirection::Row,
@@ -2332,6 +2360,28 @@ pub fn update_custom_dist_ui(
     }
 }
 
+pub fn update_custom_dist_row_visibility(
+    scale_mode: Res<DisplayScaleMode>,
+    mut rows: Query<&mut Node, With<CustomDistRow>>,
+) {
+    if !scale_mode.is_changed() { return; }
+    let display = if *scale_mode == DisplayScaleMode::Custom { Display::Flex } else { Display::None };
+    for mut node in rows.iter_mut() {
+        node.display = display;
+    }
+}
+
+pub fn update_moon_period_row_visibility(
+    mode: Res<MoonRotationMode>,
+    mut rows: Query<&mut Node, With<MoonPeriodRow>>,
+) {
+    if !mode.is_changed() { return; }
+    let display = if *mode == MoonRotationMode::Custom { Display::Flex } else { Display::None };
+    for mut node in rows.iter_mut() {
+        node.display = display;
+    }
+}
+
 // ── Experiment tab ────────────────────────────────────────────────────────────
 
 fn spawn_experiment_tab_content(parent: &mut ChildBuilder) {
@@ -2382,6 +2432,17 @@ fn spawn_experiment_tab_content(parent: &mut ChildBuilder) {
         &format!("{:.4}", DEFAULT_ECC),
         text_col, head_col, actual_col,
     );
+
+    // ── Body Sizes ──────────────────────────────────────────────────────────────
+    parent.spawn((
+        Text::new("Body Sizes  (0.2x - 2.0x)"),
+        TextFont { font_size: 9.5, ..default() },
+        TextColor(head_col),
+        Node { width: Val::Percent(100.0), ..default() },
+    ));
+    spawn_body_size_row(parent, "Sun  ", BodySizeSlider::Sun,   1.0);
+    spawn_body_size_row(parent, "Earth", BodySizeSlider::Earth, 1.0);
+    spawn_body_size_row(parent, "Moon ", BodySizeSlider::Moon,  1.0);
 
     // ── Reset button ────────────────────────────────────────────────────────
     parent.spawn((
