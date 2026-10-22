@@ -19,7 +19,7 @@ use crate::rendering::moon_phase::MoonPhaseVisible;
 use crate::rendering::performance::PerformanceProfile;
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN, CustomMoonDistFactor, DisplayScaleMode};
 use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
-use crate::astronomy::time::{sim_time_to_date, SimTime};
+use crate::astronomy::time::{sim_time_to_utc_date, SimTime};
 use crate::camera::controller::OrbitCamera;
 use crate::learning::{spawn_learn_tab_content, ScenarioCmd, ScenarioController, ScenarioRegistry};
 use crate::simulation::clock::MasterClock;
@@ -2086,7 +2086,7 @@ pub fn update_info_display(
     let d = &moon_phase.0;
     let e = &eclipse.0;
 
-    let date = sim_time_to_date(clock.sim_time);
+    let date = sim_time_to_utc_date(clock.sim_time);
     let months = ["Jan","Feb","Mar","Apr","May","Jun",
                   "Jul","Aug","Sep","Oct","Nov","Dec"];
     let month_str = months.get(date.month.saturating_sub(1) as usize).unwrap_or(&"???");

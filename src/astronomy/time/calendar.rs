@@ -56,9 +56,18 @@ pub fn jd_to_gregorian(jd: f64) -> CalendarDate {
     CalendarDate { year, month, day, hour, minute, second }
 }
 
-/// Convert a SimTime to a Gregorian calendar date.
+/// Convert a SimTime (TT) to a Gregorian calendar date in TT (internal simulation scale).
 pub fn sim_time_to_date(t: SimTime) -> CalendarDate {
     jd_to_gregorian(t.to_jd())
+}
+
+/// Convert a SimTime (TT) to a UTC Gregorian calendar date for user-facing display.
+/// Applies TT − UTC = 69.184 s (32.184 s + 37 leap seconds since 2017-01-01).
+/// Accurate for post-2017 dates; earlier dates are off by a few seconds (fewer leap seconds).
+pub fn sim_time_to_utc_date(t: SimTime) -> CalendarDate {
+    use super::constants::TT_MINUS_UTC_S;
+    let utc_jd = 2_451_545.0 + (t.seconds - TT_MINUS_UTC_S) / 86_400.0;
+    jd_to_gregorian(utc_jd)
 }
 
 #[cfg(test)]

@@ -59,15 +59,21 @@ pub const MOON_MASS_KG: f64 = 7.342e22;
 pub const MOON_SEMI_MAJOR_AXIS_M: f64 = 384_400_000.0;
 
 /// Moon sidereal orbital period (s) — NASA GSFC (27.321661 days).
+/// Used for the circular (Learning) model angular velocity and for circular-orbit period.
 pub const MOON_SIDEREAL_PERIOD_S: f64 = 27.321_661 * SECONDS_PER_DAY;
+
+/// Moon anomalistic orbital period (s) — NASA GSFC (27.554550 days, perigee to perigee).
+/// Used for Keplerian mean-anomaly rate: M advances once per anomalistic month, not sidereal.
+/// Relationship: 1/T_anom = 1/T_sid + omega_rate/360°.
+pub const MOON_ANOMALISTIC_PERIOD_S: f64 = 27.554_550 * SECONDS_PER_DAY;
 
 /// Moon orbital inclination to ecliptic plane (radians) — NASA GSFC (5.145°).
 pub const MOON_INCLINATION_RAD: f64 = 5.145 * std::f64::consts::PI / 180.0;
 
-/// Moon mean longitude at J2000.0 (radians) — approximate.
+/// Moon mean longitude at J2000.0 (radians) — Meeus Table 47.a.
 pub const MOON_MEAN_LONGITUDE_J2000_RAD: f64 = 218.316_5 * std::f64::consts::PI / 180.0;
 
-/// Moon longitude of ascending node at J2000.0 (radians) — approximate.
+/// Moon longitude of ascending node at J2000.0 (radians) — Meeus Table 47.a.
 pub const MOON_ASCENDING_NODE_J2000_RAD: f64 = 125.044_5 * std::f64::consts::PI / 180.0;
 
 // ── Keplerian elements (Phase 5) ──────────────────────────────────────────────
@@ -81,29 +87,41 @@ pub const EARTH_MEAN_ANOMALY_J2000_RAD: f64 = 357.5272 * std::f64::consts::PI / 
 /// Moon orbital eccentricity — NASA GSFC Moon Fact Sheet.
 pub const MOON_ECCENTRICITY: f64 = 0.0549;
 
-/// Moon argument of perigee at J2000.0 (radians) — Chapront approximate elements.
-pub const MOON_ARG_PERIAPSIS_RAD: f64 = 318.0634 * std::f64::consts::PI / 180.0;
+/// Moon argument of perigee at J2000.0 (radians) — Meeus Table 47.a.
+/// omega0 = varpi0 - Omega0 = 83.3532° - 125.0445° = 318.3087° (mod 360°).
+pub const MOON_ARG_PERIAPSIS_RAD: f64 = 318.308_698_6 * std::f64::consts::PI / 180.0;
 
-/// Moon mean anomaly at J2000.0 (radians) — M = L − Ω − ω = 218.3165° − 125.0445° − 318.0634°.
-pub const MOON_MEAN_ANOMALY_J2000_RAD: f64 = 135.209 * std::f64::consts::PI / 180.0;
+/// Moon mean anomaly at J2000.0 (radians) — Meeus Table 47.a (M'0, taken directly).
+pub const MOON_MEAN_ANOMALY_J2000_RAD: f64 = 134.963_396_4 * std::f64::consts::PI / 180.0;
 
-/// Moon ascending node regression rate (°/day). Negative = retrograde.
-/// One full regression cycle ≈ 6 793.5 days (18.60 years).
-/// Source: Chapront-Touzé & Chapront (1988), ELP 2000-82B.
-pub const MOON_NODE_REGRESSION_RATE_DEG_PER_DAY: f64 = -0.052_953_877;
+/// Moon ascending node regression rate (°/day) in the fixed J2000.0 frame. Negative = retrograde.
+/// Meeus equinox-of-date rate (−0.05295381) minus general precession (0.00003825) = −0.05299206.
+/// One full regression cycle ≈ 18.61 years.
+pub const MOON_NODE_REGRESSION_RATE_DEG_PER_DAY: f64 = -0.052_992_060;
 
-/// Moon argument-of-perigee precession rate (°/day). Positive = prograde.
-/// One full apsidal cycle ≈ 3 231.5 days (8.85 years).
-/// Source: Chapront-Touzé & Chapront (1988).
-pub const MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY: f64 = 0.111_404_016;
+/// Moon argument-of-perigee rate (°/day). Positive = prograde.
+/// This is the rate of omega (argument of perigee), NOT varpi (longitude of perigee).
+/// omega_rate = varpi_rate − Omega_rate = 0.11140408 − (−0.05295381) = 0.16435789 deg/day.
+/// The J2000-frame correction cancels in this difference, so value is frame-independent.
+/// One full apsidal cycle ≈ 2190.5 days (6.00 years).
+pub const MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY: f64 = 0.164_357_890;
 
 /// Earth equatorial radius (m) — WGS-84.
 /// Used for eclipse gamma calculations (NASA convention: gamma in Earth equatorial radii).
 pub const EARTH_EQUATORIAL_RADIUS_M: f64 = 6_378_137.0;
 
-/// Compute ΔT = TT − UT (seconds) for a given decimal year, using the
-/// IAU/USNO polynomial valid for 2000–2050.
-/// Reference: Meeus, "Astronomical Algorithms" 2nd ed., chapter 10.
+/// TT − UTC in seconds for dates from 2017-01-01 onwards.
+/// TT − TAI = 32.184 s (exact, IAU 1991 Resolution B1).
+/// TAI − UTC = 37 s (since 2017-01-01; CGPM 2022 plans no new leap seconds before 2035).
+/// For display of post-2017 dates: UTC = TT − 69.184 s.
+/// Note: earlier dates have fewer leap seconds (e.g., 32 at J2000.0, giving TT−UTC = 64.184 s).
+/// A full leap-second table is needed for exact pre-2017 UTC; the fixed value is used here.
+pub const TT_MINUS_UTC_S: f64 = 69.184;
+
+/// Compute ΔT = TT − UT1 (seconds) for a given decimal year.
+/// ONLY for use before 1972 (pre-leap-second era) or for UT1 Earth rotation.
+/// For UTC display of 1972-onwards dates, use TT_MINUS_UTC_S instead.
+/// Reference: Espenak–Meeus 2006 polynomial for 2000–2050.
 pub fn delta_t_seconds(decimal_year: f64) -> f64 {
     let u = decimal_year - 2000.0;
     62.92 + 0.32217 * u + 0.005_589 * u * u

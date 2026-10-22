@@ -8,10 +8,10 @@ use crate::astronomy::{
         constants::{
             EARTH_ARG_PERIAPSIS_RAD, EARTH_ECCENTRICITY, EARTH_MEAN_ANOMALY_J2000_RAD,
             EARTH_OBLIQUITY_RAD, EARTH_SEMI_MAJOR_AXIS_M, EARTH_SIDEREAL_DAY_S,
-            EARTH_SIDEREAL_YEAR_S, MOON_ARG_PERIAPSIS_RAD, MOON_ASCENDING_NODE_J2000_RAD,
-            MOON_ECCENTRICITY, MOON_INCLINATION_RAD, MOON_MEAN_ANOMALY_J2000_RAD,
-            MOON_NODE_REGRESSION_RATE_DEG_PER_DAY, MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY,
-            MOON_SEMI_MAJOR_AXIS_M, MOON_SIDEREAL_PERIOD_S, SECONDS_PER_DAY,
+            EARTH_SIDEREAL_YEAR_S, MOON_ANOMALISTIC_PERIOD_S, MOON_ARG_PERIAPSIS_RAD,
+            MOON_ASCENDING_NODE_J2000_RAD, MOON_ECCENTRICITY, MOON_INCLINATION_RAD,
+            MOON_MEAN_ANOMALY_J2000_RAD, MOON_NODE_REGRESSION_RATE_DEG_PER_DAY,
+            MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY, MOON_SEMI_MAJOR_AXIS_M, SECONDS_PER_DAY,
             SUN_OBLIQUITY_RAD, SUN_SIDEREAL_ROTATION_S,
         },
         SimTime,
@@ -48,7 +48,7 @@ fn moon_elements(time: SimTime) -> KeplerianElements {
         arg_periapsis_rad,
         mean_anomaly0_rad: MOON_MEAN_ANOMALY_J2000_RAD,
         epoch: SimTime::EPOCH,
-        period_s: MOON_SIDEREAL_PERIOD_S,
+        period_s: MOON_ANOMALISTIC_PERIOD_S,
     }
 }
 
@@ -185,7 +185,8 @@ impl AstronomyModel for RealisticModel {
 mod tests {
     use super::*;
     use crate::astronomy::time::constants::{
-        AU_M, EARTH_SIDEREAL_YEAR_S, MOON_SEMI_MAJOR_AXIS_M,
+        AU_M, EARTH_SIDEREAL_YEAR_S, MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY,
+        MOON_SEMI_MAJOR_AXIS_M,
     };
 
     fn model() -> RealisticModel {
@@ -263,15 +264,17 @@ mod tests {
     }
 
     #[test]
-    fn perigee_precesses_over_8_85_years() {
-        // One full apsidal cycle = 3231.5 days; halfway should be ~180° change.
-        let half_cycle_days = 3231.5 / 2.0;
+    fn perigee_precesses_over_6_years() {
+        // The argument-of-perigee (omega) cycle = 360 / 0.164358 deg/day ≈ 2190.5 days (6.0 yr).
+        // This is distinct from the longitude-of-perigee (varpi) cycle of 8.85 yr.
+        // At half cycle (1095.25 days), omega should change by ~180°.
+        let half_cycle_days = (360.0 / MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY) / 2.0;
         let e0 = moon_elements(SimTime::EPOCH);
         let e1 = moon_elements(SimTime::from_days(half_cycle_days));
         let delta_deg = (e1.arg_periapsis_rad - e0.arg_periapsis_rad).to_degrees();
         assert!(
             (delta_deg - 180.0).abs() < 1.0,
-            "half-cycle perigee change should be ~+180°, got {delta_deg:.2}°"
+            "half-cycle omega change should be ~+180°, got {delta_deg:.2}°"
         );
     }
 

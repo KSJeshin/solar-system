@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use bevy::render::camera::RenderTarget;
 use bevy::window::{PrimaryWindow, WindowRef};
 use crate::astronomy::eclipse::compute_eclipse;
-use crate::astronomy::time::{calendar::sim_time_to_date, SimTime};
+use crate::astronomy::time::{calendar::sim_time_to_utc_date, SimTime};
 use crate::astronomy::time::constants::{EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_SIDEREAL_YEAR_S};
 use crate::camera::controller::{SurfaceWindowActive, SurfaceWindowEntity};
 use crate::simulation::clock::MasterClock;
@@ -780,9 +780,9 @@ pub fn update_time_ui(
     mut value_texts: Query<(&SliderValueText, &mut Text), Without<DateTimeText>>,
 ) {
     if let Ok(mut text) = date_q.get_single_mut() {
-        let d = sim_time_to_date(clock.sim_time);
+        let d = sim_time_to_utc_date(clock.sim_time);
         *text = Text::new(format!(
-            "{:04}-{:02}-{:02}  {:02}:{:02}:{:02}",
+            "{:04}-{:02}-{:02}  {:02}:{:02}:{:02} UTC",
             d.year, d.month, d.day, d.hour, d.minute, d.second as u32
         ));
     }
@@ -816,7 +816,7 @@ pub fn update_time_ui(
         }
     }
 
-    let d = sim_time_to_date(clock.sim_time);
+    let d = sim_time_to_utc_date(clock.sim_time);
     let month_day = (sim_s.rem_euclid(30.0 * 86_400.0) / 86_400.0).floor() as u32 + 1;
     for (val_label, mut text) in value_texts.iter_mut() {
         match val_label.0 {
@@ -1442,9 +1442,9 @@ pub fn update_surface_time_ui(
     >,
 ) {
     if let Ok(mut text) = date_q.get_single_mut() {
-        let d = sim_time_to_date(clock.sim_time);
+        let d = sim_time_to_utc_date(clock.sim_time);
         *text = Text::new(format!(
-            "{:04}-{:02}-{:02}  {:02}:{:02}:{:02}",
+            "{:04}-{:02}-{:02}  {:02}:{:02}:{:02} UTC",
             d.year, d.month, d.day, d.hour, d.minute, d.second as u32
         ));
     }
@@ -1478,7 +1478,7 @@ pub fn update_surface_time_ui(
         }
     }
 
-    let d = sim_time_to_date(clock.sim_time);
+    let d = sim_time_to_utc_date(clock.sim_time);
     let month_day = (sim_s.rem_euclid(30.0 * 86_400.0) / 86_400.0).floor() as u32 + 1;
     for (val_label, mut text) in value_texts.iter_mut() {
         match val_label.0 {
