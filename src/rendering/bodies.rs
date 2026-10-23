@@ -50,8 +50,9 @@ pub fn spawn_bodies(
     let sphere = meshes.add(Sphere::new(1.0).mesh().uv(128, 64));
 
     let sun_mat = materials.add(StandardMaterial {
-        emissive: LinearRgba::new(1.4, 1.2, 0.5, 1.0),
-        base_color: Color::srgb(1.0, 0.9, 0.5),
+        base_color: Color::srgb(2.5, 2.2, 1.6),
+        base_color_texture: Some(asset_server.load("textures/sun.jpg")),
+        unlit: true,
         ..default()
     });
     let earth_plain = materials.add(StandardMaterial {
