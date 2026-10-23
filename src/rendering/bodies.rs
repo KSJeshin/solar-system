@@ -1,11 +1,8 @@
 use bevy::prelude::*;
-use bevy::render::{
-    render_asset::RenderAssetUsages,
-    render_resource::{Extent3d, TextureDimension, TextureFormat},
-    view::RenderLayers,
-};
+use bevy::render::view::RenderLayers;
 use crate::astronomy::model::body_state::BodyId;
 use crate::camera::controller::MainCamera;
+use crate::simulation::clock::MasterClock;
 use crate::simulation::state::CurrentSimState;
 use super::scale::{BodySizeMultipliers, DisplayScaleMode, ScaleConfig};
 
@@ -30,6 +27,12 @@ pub struct BodyMaterials {
     pub moon_featured:  Handle<StandardMaterial>,
 }
 
+#[derive(Resource)]
+pub struct EarthTextures {
+    pub handles: [Handle<Image>; 12],
+    current_month: u8,
+}
+
 #[derive(Component)]
 pub struct BodyMarker(pub BodyId);
 
@@ -40,12 +43,11 @@ pub fn spawn_bodies(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
+    asset_server: Res<AssetServer>,
     scale: Res<ScaleConfig>,
     mode: Res<SurfaceMode>,
 ) {
-    // Higher stack count gives smoother icecap boundaries and continent edges
-    let sphere = meshes.add(Sphere::new(1.0).mesh().uv(64, 32));
+    let sphere = meshes.add(Sphere::new(1.0).mesh().uv(128, 64));
 
     let sun_mat = materials.add(StandardMaterial {
         emissive: LinearRgba::new(1.4, 1.2, 0.5, 1.0),
@@ -57,9 +59,12 @@ pub fn spawn_bodies(
         perceptual_roughness: 0.7,
         ..default()
     });
-    let earth_tex      = images.add(generate_earth_texture());
+    let earth_handles: [Handle<Image>; 12] = std::array::from_fn(|i| {
+        asset_server.load(format!("textures/earth/earth_{:02}.jpg", i + 1))
+    });
     let earth_featured = materials.add(StandardMaterial {
-        base_color_texture: Some(earth_tex),
+        base_color: Color::srgb(2.0, 2.0, 2.0),
+        base_color_texture: Some(earth_handles[0].clone()),
         perceptual_roughness: 0.7,
         ..default()
     });
@@ -68,9 +73,9 @@ pub fn spawn_bodies(
         perceptual_roughness: 0.9,
         ..default()
     });
-    let moon_tex      = images.add(generate_moon_texture());
     let moon_featured = materials.add(StandardMaterial {
-        base_color_texture: Some(moon_tex),
+        base_color: Color::srgb(2.0, 2.0, 2.0),
+        base_color_texture: Some(asset_server.load("textures/moon.jpg")),
         perceptual_roughness: 0.9,
         ..default()
     });
@@ -86,6 +91,7 @@ pub fn spawn_bodies(
     commands.spawn((Mesh3d(sphere),        MeshMaterial3d(moon_mat),          Transform::from_scale(Vec3::splat(scale.moon_radius)),  BodyMarker(BodyId::Moon),  Name::new("Moon"),  moon_layers));
 
     commands.insert_resource(BodyMaterials { sun: sun_mat, earth_plain, earth_featured, moon_plain, moon_featured });
+    commands.insert_resource(EarthTextures { handles: earth_handles, current_month: 1 });
 }
 
 pub fn spawn_labels(mut commands: Commands) {
@@ -142,8 +148,19 @@ pub fn sync_body_transforms(
         // quaternion maps local +Y → world north (after axis permutation).
         // Rx(−90°) pre-rotates the mesh so its native +Z pole aligns with +Y,
         // making texture poles land exactly on the geographic poles.
+        // Moon: Ry(180°) additional offset because the Solar System Scope texture
+        // places longitude 0° (near-side centre) at the texture's right edge rather
+        // than the left, so without the flip the near/far sides appear swapped.
         let sim_rot = Quat::from_xyzw(q.x as f32, q.z as f32, -q.y as f32, q.w as f32);
-        transform.rotation = sim_rot * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        let pole_align = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        // Moon texture (Solar System Scope) has both near/far and north/south inverted
+        // relative to the IAU convention — Rz(π) corrects both flips at once.
+        let tex_offset = if marker.0 == BodyId::Moon {
+            Quat::from_rotation_z(std::f32::consts::PI)
+        } else {
+            Quat::IDENTITY
+        };
+        transform.rotation = sim_rot * pole_align * tex_offset;
         transform.scale = Vec3::splat(display_radius);
     }
 }
@@ -202,110 +219,30 @@ pub fn update_labels(
     }
 }
 
-fn generate_earth_texture() -> Image {
-    const W: u32 = 512;
-    const H: u32 = 256;
-    let mut data = vec![0u8; (W * H * 4) as usize];
-    for y in 0..H {
-        for x in 0..W {
-            let lon = (x as f32 / W as f32) * 360.0;
-            // UV sphere: v=0 at north pole (mesh +Z), y=0 = top of texture = north
-            let lat = 90.0 - (y as f32 / H as f32) * 180.0;
-            let [r, g, b, a] = earth_pixel(lat, lon);
-            let i = ((y * W + x) * 4) as usize;
-            data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = a;
-        }
+pub fn sync_earth_texture(
+    clock: Res<MasterClock>,
+    mut earth_textures: ResMut<EarthTextures>,
+    mats: Res<BodyMaterials>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let month = sim_time_to_month(clock.sim_time.to_jd());
+    if month == earth_textures.current_month { return; }
+    earth_textures.current_month = month;
+    if let Some(mat) = materials.get_mut(&mats.earth_featured) {
+        mat.base_color_texture = Some(earth_textures.handles[(month - 1) as usize].clone());
     }
-    Image::new(
-        Extent3d { width: W, height: H, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    )
 }
 
-fn earth_pixel(lat: f32, lon: f32) -> [u8; 4] {
-    let l = if lon > 180.0 { lon - 360.0 } else { lon };
-    if is_earth_land(lat, l) {
-        if lat.abs() > 64.0 { [210, 218, 224, 255] }
-        else if lat.abs() < 15.0 { [55, 118, 42, 255] }
-        else { [78, 130, 54, 255] }
-    } else if lat.abs() > 68.0 { [218, 226, 233, 255] }
-    else { [38, 80, 160, 255] }
+fn sim_time_to_month(jd: f64) -> u8 {
+    let jd = jd.floor() as i64;
+    let l = jd + 68569;
+    let n = 4 * l / 146097;
+    let l = l - (146097 * n + 3) / 4;
+    let i = 4000 * (l + 1) / 1461001;
+    let l = l - 1461 * i / 4 + 31;
+    let j = 80 * l / 2447;
+    let lm = j / 11;
+    let m = j + 2 - 12 * lm;
+    m.clamp(1, 12) as u8
 }
 
-fn is_earth_land(lat: f32, lon: f32) -> bool {
-    // Ocean exclusions: clearly water bodies inside continental bounding boxes
-    // Hudson Bay
-    if lon > -95.0 && lon < -79.0 && lat > 51.0 && lat < 64.0 { return false; }
-    // Caspian Sea
-    if lon > 49.5 && lon < 54.5 && lat > 36.5 && lat < 47.5 { return false; }
-    // Persian Gulf
-    if lon > 48.5 && lon < 57.0 && lat > 24.0 && lat < 30.5 { return false; }
-
-    // North America
-    if lon > -168.0 && lon < -52.0 && lat > 7.0 && lat < 74.0 { return true; }
-    // South America
-    if lon > -82.0 && lon < -34.0 && lat > -57.0 && lat < 13.0 { return true; }
-    // Greenland
-    if lon > -57.0 && lon < -17.0 && lat > 59.0 && lat < 84.0 { return true; }
-    // Europe
-    if lon > -11.0 && lon < 42.0 && lat > 35.0 && lat < 72.0 { return true; }
-    // Africa
-    if lon > -18.0 && lon < 52.0 && lat > -35.0 && lat < 38.0 { return true; }
-    // Arabian Peninsula + Middle East
-    if lon > 26.0 && lon < 65.0 && lat > 10.0 && lat < 44.0 { return true; }
-    // Asia main body
-    if lon > 45.0 && lon < 145.0 && lat > 20.0 && lat < 74.0 { return true; }
-    // South Asia (India)
-    if lon > 68.0 && lon < 92.0 && lat > 6.0 && lat < 26.0 { return true; }
-    // SE Asia mainland
-    if lon > 92.0 && lon < 110.0 && lat > 0.0 && lat < 28.0 { return true; }
-    // SE Asian islands
-    if lon > 95.0 && lon < 142.0 && lat > -10.0 && lat < 22.0 { return true; }
-    // Japan
-    if lon > 129.0 && lon < 146.0 && lat > 30.0 && lat < 46.0 { return true; }
-    // Australia
-    if lon > 113.0 && lon < 154.0 && lat > -43.0 && lat < -11.0 { return true; }
-    // New Zealand
-    if lon > 166.0 && lon < 178.0 && lat > -47.0 && lat < -34.0 { return true; }
-    // Antarctica
-    if lat < -65.0 { return true; }
-    false
-}
-
-fn generate_moon_texture() -> Image {
-    const W: u32 = 256;
-    const H: u32 = 128;
-    let mut data = vec![0u8; (W * H * 4) as usize];
-    for y in 0..H {
-        for x in 0..W {
-            let lon = (x as f32 / W as f32) * 360.0;
-            let lat = 90.0 - (y as f32 / H as f32) * 180.0;
-            let [r, g, b, a] = moon_pixel(lat, lon);
-            let i = ((y * W + x) * 4) as usize;
-            data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = a;
-        }
-    }
-    Image::new(
-        Extent3d { width: W, height: H, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    )
-}
-
-fn moon_pixel(lat: f32, lon: f32) -> [u8; 4] {
-    let l = if lon > 180.0 { lon - 360.0 } else { lon };
-    let is_mare =
-        (l > -22.0 && l < 15.0 && lat > 27.0 && lat < 47.0) ||   // Mare Imbrium
-        (l > 14.0  && l < 30.0 && lat > 22.0 && lat < 40.0) ||   // Mare Serenitatis
-        (l > 22.0  && l < 58.0 && lat > -5.0  && lat < 22.0) ||  // Mare Tranquillitatis
-        (l > 53.0  && l < 65.0 && lat > 11.0  && lat < 23.0) ||  // Mare Crisium
-        (l > -62.0 && l < -10.0 && lat > -20.0 && lat < 48.0) || // Oceanus Procellarum
-        (l > -28.0 && l < 2.0  && lat > -30.0 && lat < -12.0) || // Mare Nubium
-        (l > -43.0 && l < -26.0 && lat > -33.0 && lat < -18.0);  // Mare Humorum
-    if is_mare { [95, 93, 90, 255] } else { [175, 172, 167, 255] }
-}

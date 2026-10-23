@@ -12,7 +12,7 @@ name = "solar_system"
 path = "src/lib.rs"
 
 [dependencies]
-bevy = "0.15"
+bevy = { version = "0.15", features = ["jpeg"] }
 serde = { version = "1.0", features = ["derive"] }
 toml = "0.8"
 serde_json = "1.0"
