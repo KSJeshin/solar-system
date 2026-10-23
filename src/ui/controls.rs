@@ -15,7 +15,7 @@ use crate::rendering::orientation::{
     OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible,
     TerminatorVisible, TropicsLatLinesVisible,
 };
-use crate::rendering::moon_phase::MoonPhaseVisible;
+use crate::rendering::moon_phase::{MoonPhaseSeeThrough, MoonPhaseVisible};
 use crate::rendering::performance::PerformanceProfile;
 use crate::rendering::scale::{BodySizeMultipliers, BODY_SIZE_MAX, BODY_SIZE_MIN, CustomMoonDistFactor, DisplayScaleMode};
 use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode, SimModelKind, SliderDragActive};
@@ -129,6 +129,7 @@ pub enum ToggleKind {
     EclipseShadows,
     Libration,
     MoonPhase,
+    PhaseThruEarth,
 }
 
 #[derive(Component)]
@@ -410,7 +411,8 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                                 spawn_view_group_header(c, "Interface");
                                 spawn_toggle_row(c, "Labels",    ToggleKind::Labels,      true,  "Show / hide body name labels");
                                 spawn_toggle_row(c, "Orient.",   ToggleKind::Orientation, true,  "Show / hide orientation widget");
-                                spawn_toggle_row(c, "PhaseVw",   ToggleKind::MoonPhase,   true,  "Show / hide Moon phase overlay (top-left corner); shows Earth phase when following Moon");
+                                spawn_toggle_row(c, "PhaseVw",   ToggleKind::MoonPhase,       true,  "Show / hide Moon phase overlay (top-left corner); shows Earth phase when following Moon");
+                                spawn_toggle_row(c, "PhaseThr",  ToggleKind::PhaseThruEarth, false, "Keep Moon phase visible even when Moon is below the horizon (camera points through Earth)");
 
                                 // Body geometry
                                 spawn_view_group_header(c, "Body geometry");
@@ -1686,6 +1688,7 @@ pub struct AllVisiblesMut<'w> {
     pub eclipse_shadows: ResMut<'w, EclipseShadowsVisible>,
     pub libration:       ResMut<'w, LibrationEnabled>,
     pub moon_phase:      ResMut<'w, MoonPhaseVisible>,
+    pub phase_thru:      ResMut<'w, MoonPhaseSeeThrough>,
 }
 
 pub fn toggle_button_system(
@@ -1717,6 +1720,7 @@ pub fn toggle_button_system(
                 ToggleKind::EclipseShadows  => vis.eclipse_shadows.0 = !vis.eclipse_shadows.0,
                 ToggleKind::Libration       => vis.libration.0       = !vis.libration.0,
                 ToggleKind::MoonPhase       => vis.moon_phase.0      = !vis.moon_phase.0,
+                ToggleKind::PhaseThruEarth  => vis.phase_thru.0      = !vis.phase_thru.0,
             }
         }
     }
@@ -1771,7 +1775,8 @@ pub struct Phase10Params<'w> {
 /// Bundle of overlay resources added in Phase 15.
 #[derive(SystemParam)]
 pub struct Phase15Visibles<'w> {
-    pub moon_phase: Res<'w, MoonPhaseVisible>,
+    pub moon_phase:  Res<'w, MoonPhaseVisible>,
+    pub phase_thru:  Res<'w, MoonPhaseSeeThrough>,
 }
 
 pub fn update_toggle_buttons(
@@ -1806,6 +1811,7 @@ pub fn update_toggle_buttons(
         && !p8.eclipse_shadows.is_changed()
         && !p10.libration.is_changed()
         && !p15.moon_phase.is_changed()
+        && !p15.phase_thru.is_changed()
     {
         return;
     }
@@ -1831,6 +1837,7 @@ pub fn update_toggle_buttons(
     let eclipse_shadows_on = p8.eclipse_shadows.0;
     let libration_on       = p10.libration.0;
     let moon_phase_on      = p15.moon_phase.0;
+    let phase_thru_on      = p15.phase_thru.0;
 
     for (kind, mut bg) in buttons.iter_mut() {
         let on = match kind {
@@ -1856,6 +1863,7 @@ pub fn update_toggle_buttons(
             ToggleKind::EclipseShadows  => eclipse_shadows_on,
             ToggleKind::Libration       => libration_on,
             ToggleKind::MoonPhase       => moon_phase_on,
+            ToggleKind::PhaseThruEarth  => phase_thru_on,
         };
         *bg = BackgroundColor(if on { bg_toggle_on() } else { bg_toggle_off() });
     }
@@ -1883,6 +1891,7 @@ pub fn update_toggle_buttons(
             ToggleKind::EclipseShadows  => eclipse_shadows_on,
             ToggleKind::Libration       => libration_on,
             ToggleKind::MoonPhase       => moon_phase_on,
+            ToggleKind::PhaseThruEarth  => phase_thru_on,
         };
         *text = Text::new(if on { "ON" } else { "OFF" });
     }

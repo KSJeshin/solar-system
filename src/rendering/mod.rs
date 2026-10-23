@@ -12,7 +12,8 @@ use bodies::{spawn_bodies, spawn_labels, sync_body_transforms, sync_surface_mode
 use lighting::{setup_lighting, sync_sun_light};
 use crate::camera::input::sync_display_origin;
 use moon_phase::{
-    spawn_moon_phase_overlay, sync_moon_phase_camera, sync_sun_phase_layers, MoonPhaseVisible,
+    spawn_moon_phase_overlay, sync_moon_phase_camera, sync_sun_phase_layers,
+    MoonPhaseSeeThrough, MoonPhaseVisible,
 };
 use orientation::{
     spawn_orb_overlay, sync_orb_mini_camera, sync_orbit_plane_deps, update_orb_overlay_position,
@@ -72,6 +73,7 @@ impl Plugin for RenderingPlugin {
             .init_resource::<MonthLabelsVisible>()
             .init_resource::<EclipseShadowsVisible>()
             .init_resource::<MoonPhaseVisible>()
+            .init_resource::<MoonPhaseSeeThrough>()
             .add_systems(
                 Startup,
                 (

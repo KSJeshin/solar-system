@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::camera::controller::{CameraFollowTarget, CameraMode, OrbitCamera, SurfaceLook};
 use crate::experiment::ExperimentOverrides;
 use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
-use crate::rendering::moon_phase::MoonPhaseVisible;
+use crate::rendering::moon_phase::{MoonPhaseSeeThrough, MoonPhaseVisible};
 use crate::rendering::orientation::{
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EclipseShadowsVisible,
     EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible,
@@ -123,6 +123,8 @@ pub struct SaveState {
     pub month_labels: bool,
     pub eclipse_shadows: bool,
     pub moon_phase_visible: bool,
+    #[serde(default)]
+    pub phase_thru_earth: bool,
     // Performance
     pub performance_profile: PerformanceProfile,
 }
@@ -184,6 +186,7 @@ impl Default for SaveState {
             month_labels: false,
             eclipse_shadows: true,
             moon_phase_visible: false,
+            phase_thru_earth: false,
             performance_profile: PerformanceProfile::Balanced,
         }
     }
@@ -397,6 +400,7 @@ pub fn gather_save_state(world: &World) -> SaveState {
         month_labels:   world.resource::<MonthLabelsVisible>().0,
         eclipse_shadows:world.resource::<EclipseShadowsVisible>().0,
         moon_phase_visible: world.resource::<MoonPhaseVisible>().0,
+        phase_thru_earth:   world.resource::<MoonPhaseSeeThrough>().0,
         performance_profile: *world.resource::<PerformanceProfile>(),
     }
 }
@@ -477,6 +481,7 @@ pub fn apply_pending_load(world: &mut World) {
     world.resource_mut::<MonthLabelsVisible>().0     = s.month_labels;
     world.resource_mut::<EclipseShadowsVisible>().0  = s.eclipse_shadows;
     world.resource_mut::<MoonPhaseVisible>().0       = s.moon_phase_visible;
+    world.resource_mut::<MoonPhaseSeeThrough>().0    = s.phase_thru_earth;
     *world.resource_mut::<PerformanceProfile>()       = s.performance_profile;
 }
 
