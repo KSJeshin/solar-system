@@ -18,11 +18,11 @@ use crate::simulation::state::{ActiveModel, CurrentSimState};
 use super::bodies::BodyMarker;
 use super::scale::ScaleConfig;
 use super::orientation::{
-    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EclipseShadowsVisible,
-    EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible,
-    MonthLabel, MonthLabelsVisible, MoonPathVisible, OrbitsVisible, RotationAxesVisible,
-    SunPathVisible, SunRaysVisible, ObserverVisible, ObserverLatDeg, ObserverLonDeg,
-    TerminatorVisible, TropicsLatLinesVisible,
+    BodyLinesVisible, DateLineVisible, EarthEqPlaneVisible, EclipticPlaneVisible,
+    EclipseShadowsVisible, EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible,
+    LunarNodesVisible, MonthLabel, MonthLabelsVisible, MoonPathVisible, OrbitsVisible,
+    RotationAxesVisible, SunPathVisible, SunRaysVisible, ObserverVisible, ObserverLatDeg,
+    ObserverLonDeg, TerminatorVisible, TropicsLatLinesVisible, UtcMeridianVisible,
 };
 use crate::information::CurrentEclipseData;
 use crate::experiment::ExperimentOverrides;
@@ -168,13 +168,15 @@ pub fn draw_rotation_axes(
         draw_ring(&mut gizmos, n_tip, north, r * 0.12, 12, Color::srgb(0.55, 0.72, 1.00));
         draw_ring(&mut gizmos, s_tip, north, r * 0.12, 12, Color::srgb(1.00, 0.50, 0.35));
 
-        // Noon meridian: body-fixed half arc that rotates with the body and faces the
-        // Sun when the day fraction = 0.5 (local noon). Computed by projecting the
-        // sub-solar direction onto the equatorial plane, then rotating it backward by
-        // the elapsed fraction of the current day past noon — giving a direction that
-        // co-rotates with the body and aligns to the Sun at noon.
+        // Reference meridian arc: body-fixed half arc that rotates with the body.
+        // Earth is skipped — its prime meridian and date line are shown by dedicated
+        // toggles (UTC Mer. / Date Line) in the Geo section.
+        // For Moon: tidally-locked sub-Earth direction (body +X always faces Earth).
+        // For Sun: sub-Earth direction rotating with the Carrington period.
+        if marker.0 == BodyId::Earth { continue; }
+
         let ref_pos = match marker.0 {
-            BodyId::Sun => earth_pos, // Sun uses sub-Earth reference
+            BodyId::Sun => earth_pos,
             _           => sun_pos,
         };
         let ref_dir = (ref_pos - pos).normalize();
@@ -182,20 +184,15 @@ pub fn draw_rotation_axes(
             let raw = ref_dir - north * ref_dir.dot(north);
             if raw.length() > 0.01 { raw.normalize() } else { transform.rotation * Vec3::X }
         };
-        // Moon is tidally locked: body +X in Bevy space always faces Earth (guaranteed by
-        // tidal_lock_orientation). Use that direction directly — no time formula needed.
-        // Earth and Sun use the time-based noon formula calibrated to their solar day.
         let eq_dir = match marker.0 {
-            BodyId::Moon => transform.rotation * Vec3::X, // sub-Earth, body-fixed
+            BodyId::Moon => transform.rotation * Vec3::X,
             _ => {
                 let solar_day_s: f64 = match marker.0 {
-                    BodyId::Earth => 86_400.0,
-                    BodyId::Sun   => 25.38 * 86_400.0, // Carrington rotation
-                    BodyId::Moon  => unreachable!(),
+                    BodyId::Sun  => 25.38 * 86_400.0,
+                    _            => unreachable!(),
                 };
-                let f          = (t_s / solar_day_s).fract() as f32;
-                let phase_corr = if matches!(marker.0, BodyId::Earth) { PI } else { 0.0 };
-                Quat::from_axis_angle(north, TAU * (f - 0.5) + phase_corr) * sun_eq
+                let f = (t_s / solar_day_s).fract() as f32;
+                Quat::from_axis_angle(north, TAU * (f - 0.5)) * sun_eq
             }
         };
 
@@ -341,6 +338,29 @@ pub fn draw_geo_grid(
         // Equatorial plane is XY in native mesh frame (north = Z); lon_dir must be ⊥ to north.
         let lon_dir = earth.rotation * Vec3::new(lon.cos(), lon.sin(), 0.0);
         draw_half_meridian(&mut gizmos, pos, north, lon_dir, r, 36, color);
+    }
+}
+
+/// Prime meridian (0° longitude) and International Date Line (180°) as highlighted half-arcs.
+pub fn draw_utc_dateline(
+    mut gizmos: Gizmos,
+    utc_vis: Res<UtcMeridianVisible>,
+    dateline_vis: Res<DateLineVisible>,
+    bodies: Query<(&BodyMarker, &Transform)>,
+) {
+    if !utc_vis.0 && !dateline_vis.0 { return; }
+    let Some((_, earth)) = bodies.iter().find(|(m, _)| m.0 == BodyId::Earth) else { return; };
+    let pos   = earth.translation;
+    let north = earth.rotation * Vec3::Z;
+    let r     = earth.scale.x * 1.004;
+    let prime = earth.rotation * Vec3::X; // 0° longitude: +X = Prime Meridian
+    if utc_vis.0 {
+        draw_half_meridian(&mut gizmos, pos, north, prime, r, 36,
+            Color::srgba(0.78, 0.78, 0.72, 0.72));
+    }
+    if dateline_vis.0 {
+        draw_half_meridian(&mut gizmos, pos, north, -prime, r, 36,
+            Color::srgba(0.25, 0.62, 0.32, 0.60));
     }
 }
 
@@ -672,6 +692,57 @@ pub fn draw_horizon(
     draw_ring(&mut gizmos, frame.position + frame.zenith * arc_r, frame.zenith, arc_r * 0.03, 12, Color::srgba(0.55, 0.85, 0.55, 0.55));
 }
 
+/// Cap a rise window that has one or both fallback (non-horizon) endpoints.
+/// When both rises were actually found we never trim, preserving the Moon's
+/// ~24 h 50 min rise-to-rise cycle.
+///
+/// Cases:
+///   neither found → circumpolar / polar-night: anchor arc at the sample whose
+///                   sky direction is most eastward within ±12 h of now, then
+///                   draw exactly ONE_DAY steps forward (east-to-east loop).
+///   start only    → real rise anchors start; cap end to ONE_DAY+1 steps so the
+///                   open tail has one extra segment rather than a hard clip.
+///   end only      → real rise anchors end; cap start symmetrically.
+fn cap_rise_window(
+    start: &mut usize, end: &mut usize,
+    has_r1: bool, has_r2: bool,
+    now_idx: usize, n: usize,
+    pts: &[(Vec3, f64)], east: Vec3, origin: Vec3,
+) {
+    if has_r1 && has_r2 { return; }
+    const ONE_DAY: usize = 48; // 48 × 30 min = 24 h
+    let last = n.saturating_sub(2); // max valid end (pts[last+1] = pts[n-1] is still in bounds)
+
+    if !has_r1 && !has_r2 {
+        // Fully circumpolar or polar-night: find the easternmost sky sample
+        // within ±12 h of now and draw ONE_DAY steps from there.
+        let lo = now_idx.saturating_sub(24);
+        let hi = (now_idx + 24).min(n - 1);
+        let east_proj = |i: usize| -> f32 {
+            let dir = (pts[i].0 - origin).normalize();
+            dir.dot(east)
+        };
+        let east_idx = (lo..=hi)
+            .max_by(|&a, &b| east_proj(a).partial_cmp(&east_proj(b))
+                .unwrap_or(std::cmp::Ordering::Equal))
+            .unwrap_or(now_idx);
+        // Clamp start so ONE_DAY steps forward stays within [0, last].
+        let s = east_idx.min(last.saturating_sub(ONE_DAY));
+        *start = s;
+        *end   = s + ONE_DAY;
+    } else if has_r1 {
+        // Real rise at start; extend end by ONE_DAY + 1 (one extra segment).
+        if end.saturating_sub(*start) > ONE_DAY {
+            *end = (*start + ONE_DAY + 1).min(last);
+        }
+    } else {
+        // Real rise at end; extend start by ONE_DAY + 1 (one extra segment).
+        if end.saturating_sub(*start) > ONE_DAY {
+            *start = end.saturating_sub(ONE_DAY + 1);
+        }
+    }
+}
+
 /// Return the lower index of the most-recent rise crossing before `now_idx`
 /// and of the next rise crossing after that, plus existence flags.
 /// A rise at pair (i, i+1) means `alts[i] <= 0.0 && alts[i+1] > 0.0`.
@@ -816,7 +887,8 @@ pub fn draw_body_paths(
     if draw_arcs {
         if sun_path_visible.0 && !sun_pts.is_empty() {
             let alts: Vec<f64> = sun_pts.iter().map(|p| p.1).collect();
-            let (start, end, has_r1, has_r2) = find_rise_window(&alts, NOW);
+            let (mut start, mut end, has_r1, has_r2) = find_rise_window(&alts, NOW);
+            cap_rise_window(&mut start, &mut end, has_r1, has_r2, NOW, N, &sun_pts, frame.east, frame.position);
             let hz1 = has_r1.then(|| horizon_cross_pt(
                 sun_pts[start].0, sun_pts[start + 1].0,
                 sun_pts[start].1, sun_pts[start + 1].1, frame.position, arc_r));
@@ -830,7 +902,8 @@ pub fn draw_body_paths(
         }
         if moon_path_visible.0 && !moon_pts.is_empty() {
             let alts: Vec<f64> = moon_pts.iter().map(|p| p.1).collect();
-            let (start, end, has_r1, has_r2) = find_rise_window(&alts, NOW);
+            let (mut start, mut end, has_r1, has_r2) = find_rise_window(&alts, NOW);
+            cap_rise_window(&mut start, &mut end, has_r1, has_r2, NOW, N, &moon_pts, frame.east, frame.position);
             let hz1 = has_r1.then(|| horizon_cross_pt(
                 moon_pts[start].0, moon_pts[start + 1].0,
                 moon_pts[start].1, moon_pts[start + 1].1, frame.position, arc_r));

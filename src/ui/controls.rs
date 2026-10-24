@@ -9,11 +9,11 @@ use crate::rendering::orientation::EclipseShadowsVisible;
 use crate::observer::ObserverAltAz;
 use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
 use crate::rendering::orientation::{
-    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
+    BodyLinesVisible, DateLineVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EquatorVisible,
     GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible, MonthLabelsVisible,
     MoonPathVisible, ObserverLatDeg, ObserverLonDeg, ObserverVisible, OrientationVisible,
     OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible,
-    TerminatorVisible, TropicsLatLinesVisible,
+    TerminatorVisible, TropicsLatLinesVisible, UtcMeridianVisible,
 };
 use crate::rendering::moon_phase::{MoonPhaseSeeThrough, MoonPhaseVisible};
 use crate::rendering::performance::PerformanceProfile;
@@ -130,6 +130,8 @@ pub enum ToggleKind {
     Libration,
     MoonPhase,
     PhaseThruEarth,
+    UtcMeridian,
+    DateLine,
 }
 
 #[derive(Component)]
@@ -418,6 +420,8 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                                 spawn_view_group_header(c, "Body geometry");
                                 spawn_toggle_row(c, "Equator",   ToggleKind::Equator,          false, "Show / hide equatorial circles");
                                 spawn_toggle_row(c, "GeoGrid",   ToggleKind::GeoGrid,           false, "Show / hide latitude/longitude grid on Earth");
+                                spawn_toggle_row(c, "UTC Mer.",  ToggleKind::UtcMeridian,       true,  "Show / hide prime meridian (0 longitude) on Earth");
+                                spawn_toggle_row(c, "Date Line", ToggleKind::DateLine,          false, "Show / hide International Date Line (180 longitude) on Earth");
                                 spawn_toggle_row(c, "Rot.Axes",  ToggleKind::RotAxes,           true,  "Show / hide rotation axes");
                                 spawn_toggle_row(c, "Termintr",  ToggleKind::Terminator,        true,  "Show / hide day/night terminator ring");
                                 spawn_toggle_row(c, "Tropics",   ToggleKind::TropicsLatLines,   false, "Show / hide Tropics of Cancer & Capricorn + polar circles");
@@ -1689,6 +1693,8 @@ pub struct AllVisiblesMut<'w> {
     pub libration:       ResMut<'w, LibrationEnabled>,
     pub moon_phase:      ResMut<'w, MoonPhaseVisible>,
     pub phase_thru:      ResMut<'w, MoonPhaseSeeThrough>,
+    pub utc_meridian:    ResMut<'w, UtcMeridianVisible>,
+    pub date_line:       ResMut<'w, DateLineVisible>,
 }
 
 pub fn toggle_button_system(
@@ -1721,6 +1727,8 @@ pub fn toggle_button_system(
                 ToggleKind::Libration       => vis.libration.0       = !vis.libration.0,
                 ToggleKind::MoonPhase       => vis.moon_phase.0      = !vis.moon_phase.0,
                 ToggleKind::PhaseThruEarth  => vis.phase_thru.0      = !vis.phase_thru.0,
+                ToggleKind::UtcMeridian     => vis.utc_meridian.0    = !vis.utc_meridian.0,
+                ToggleKind::DateLine        => vis.date_line.0        = !vis.date_line.0,
             }
         }
     }
@@ -1779,6 +1787,13 @@ pub struct Phase15Visibles<'w> {
     pub phase_thru:  Res<'w, MoonPhaseSeeThrough>,
 }
 
+/// Bundle of geographic meridian toggles.
+#[derive(SystemParam)]
+pub struct MeridianVisibles<'w> {
+    pub utc_meridian: Res<'w, UtcMeridianVisible>,
+    pub date_line:    Res<'w, DateLineVisible>,
+}
+
 pub fn update_toggle_buttons(
     orig: OrigVisibles,
     p4: Phase4Visibles,
@@ -1786,6 +1801,7 @@ pub fn update_toggle_buttons(
     p8: Phase8Visibles,
     p10: Phase10Params,
     p15: Phase15Visibles,
+    mer: MeridianVisibles,
     mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
     mut texts: Query<(&ToggleButtonText, &mut Text)>,
 ) {
@@ -1812,6 +1828,8 @@ pub fn update_toggle_buttons(
         && !p10.libration.is_changed()
         && !p15.moon_phase.is_changed()
         && !p15.phase_thru.is_changed()
+        && !mer.utc_meridian.is_changed()
+        && !mer.date_line.is_changed()
     {
         return;
     }
@@ -1838,6 +1856,8 @@ pub fn update_toggle_buttons(
     let libration_on       = p10.libration.0;
     let moon_phase_on      = p15.moon_phase.0;
     let phase_thru_on      = p15.phase_thru.0;
+    let utc_meridian_on    = mer.utc_meridian.0;
+    let date_line_on       = mer.date_line.0;
 
     for (kind, mut bg) in buttons.iter_mut() {
         let on = match kind {
@@ -1864,6 +1884,8 @@ pub fn update_toggle_buttons(
             ToggleKind::Libration       => libration_on,
             ToggleKind::MoonPhase       => moon_phase_on,
             ToggleKind::PhaseThruEarth  => phase_thru_on,
+            ToggleKind::UtcMeridian     => utc_meridian_on,
+            ToggleKind::DateLine        => date_line_on,
         };
         *bg = BackgroundColor(if on { bg_toggle_on() } else { bg_toggle_off() });
     }
@@ -1892,6 +1914,8 @@ pub fn update_toggle_buttons(
             ToggleKind::Libration       => libration_on,
             ToggleKind::MoonPhase       => moon_phase_on,
             ToggleKind::PhaseThruEarth  => phase_thru_on,
+            ToggleKind::UtcMeridian     => utc_meridian_on,
+            ToggleKind::DateLine        => date_line_on,
         };
         *text = Text::new(if on { "ON" } else { "OFF" });
     }

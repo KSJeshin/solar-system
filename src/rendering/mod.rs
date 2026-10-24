@@ -17,18 +17,18 @@ use moon_phase::{
 };
 use orientation::{
     spawn_orb_overlay, sync_orb_mini_camera, sync_orbit_plane_deps, update_orb_overlay_position,
-    BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EclipseShadowsVisible,
-    EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible,
-    MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg,
+    BodyLinesVisible, DateLineVisible, EarthEqPlaneVisible, EclipticPlaneVisible,
+    EclipseShadowsVisible, EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible,
+    LunarNodesVisible, MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg,
     ObserverVisible, OrientationVisible, OrbitsAutoEnabled,
     OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible, SunRaysVisible,
-    TerminatorVisible, TropicsLatLinesVisible,
+    TerminatorVisible, TropicsLatLinesVisible, UtcMeridianVisible,
 };
 use overlays::{
     configure_path_overlay_gizmos, configure_surface_view_gizmos, draw_body_paths,
     draw_earth_eq_plane, draw_equators, draw_geo_grid, draw_horizon, draw_inertial_ref,
     draw_lunar_nodes, draw_moon_orbit_surface, draw_observer, draw_orbit_trails,
-    draw_rotation_axes, draw_sun_rays, draw_terminator, draw_tropic_circles,
+    draw_rotation_axes, draw_sun_rays, draw_terminator, draw_tropic_circles, draw_utc_dateline,
     spawn_cardinal_labels, spawn_month_labels, spawn_plane_meshes, spawn_shadow_cones,
     update_cardinal_labels, update_ecliptic_plane_mesh, update_lunar_node_plane_mesh,
     update_month_labels, update_shadow_cone_transforms, PathOverlayGizmos, SurfaceViewGizmos,
@@ -65,6 +65,8 @@ impl Plugin for RenderingPlugin {
             .init_resource::<RightPanelPx>()
             .init_resource::<TropicsLatLinesVisible>()
             .init_resource::<GeoGridVisible>()
+            .init_resource::<UtcMeridianVisible>()
+            .init_resource::<DateLineVisible>()
             .init_resource::<EclipticPlaneVisible>()
             .init_resource::<EarthEqPlaneVisible>()
             .init_resource::<LunarNodesVisible>()
@@ -117,6 +119,7 @@ impl Plugin for RenderingPlugin {
                     draw_observer,
                     draw_tropic_circles,
                     draw_geo_grid,
+                    draw_utc_dateline,
                     draw_earth_eq_plane,
                     draw_lunar_nodes,
                     draw_horizon,

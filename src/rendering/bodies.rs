@@ -1,3 +1,5 @@
+use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
+use bevy::math::Affine2;
 use bevy::prelude::*;
 use bevy::render::view::RenderLayers;
 use crate::astronomy::model::body_state::BodyId;
@@ -60,13 +62,29 @@ pub fn spawn_bodies(
         perceptual_roughness: 0.7,
         ..default()
     });
-    let earth_handles: [Handle<Image>; 12] = std::array::from_fn(|i| {
-        asset_server.load(format!("textures/earth/earth_{:02}.jpg", i + 1))
+    // Earth textures need AddressMode::Repeat so the uv_transform U-shift of 0.5
+    // (which aligns the Blue Marble prime meridian with body +X) wraps cleanly
+    // at the antimeridian seam instead of clamping to the edge colour.
+    let earth_sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::default()
     });
+    let earth_handles: [Handle<Image>; 12] = std::array::from_fn(|i| {
+        let sampler = earth_sampler.clone();
+        asset_server.load_with_settings(
+            format!("textures/earth/earth_{:02}.jpg", i + 1),
+            move |s: &mut ImageLoaderSettings| { s.sampler = sampler.clone(); },
+        )
+    });
+    // uv_transform shifts U by 0.5 (= 180° longitude), moving the Blue Marble
+    // prime meridian from texture-centre (U=0.5) to mesh +X (U=0).  This keeps
+    // earth.rotation * Vec3::X == Prime Meridian throughout the codebase so all
+    // lon-based overlay and observer code works without any offset.
     let earth_featured = materials.add(StandardMaterial {
         base_color: Color::srgb(2.0, 2.0, 2.0),
         base_color_texture: Some(earth_handles[0].clone()),
         perceptual_roughness: 0.7,
+        uv_transform: Affine2::from_translation(Vec2::new(0.5, 0.0)),
         ..default()
     });
     let moon_plain = materials.add(StandardMaterial {
@@ -149,13 +167,13 @@ pub fn sync_body_transforms(
         // quaternion maps local +Y → world north (after axis permutation).
         // Rx(−90°) pre-rotates the mesh so its native +Z pole aligns with +Y,
         // making texture poles land exactly on the geographic poles.
-        // Moon: Ry(180°) additional offset because the Solar System Scope texture
-        // places longitude 0° (near-side centre) at the texture's right edge rather
-        // than the left, so without the flip the near/far sides appear swapped.
+        // Earth: longitude alignment is handled by uv_transform on the material
+        // (U shift of 0.5), so no mesh rotation is needed — earth.rotation * Vec3::X
+        // correctly equals the Prime Meridian direction throughout the codebase.
+        // Moon: Rz(π) corrects both the longitude offset and the north/south inversion
+        // present in the Solar System Scope texture.
         let sim_rot = Quat::from_xyzw(q.x as f32, q.z as f32, -q.y as f32, q.w as f32);
         let pole_align = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-        // Moon texture (Solar System Scope) has both near/far and north/south inverted
-        // relative to the IAU convention — Rz(π) corrects both flips at once.
         let tex_offset = if marker.0 == BodyId::Moon {
             Quat::from_rotation_z(std::f32::consts::PI)
         } else {

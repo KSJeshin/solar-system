@@ -66,6 +66,14 @@ impl Default for TropicsLatLinesVisible { fn default() -> Self { Self(false) } }
 pub struct GeoGridVisible(pub bool);
 impl Default for GeoGridVisible { fn default() -> Self { Self(false) } }
 
+#[derive(Resource)]
+pub struct UtcMeridianVisible(pub bool);
+impl Default for UtcMeridianVisible { fn default() -> Self { Self(true) } }
+
+#[derive(Resource)]
+pub struct DateLineVisible(pub bool);
+impl Default for DateLineVisible { fn default() -> Self { Self(false) } }
+
 // Phase 4.3 — orbital planes
 #[derive(Resource)]
 pub struct EclipticPlaneVisible(pub bool);
