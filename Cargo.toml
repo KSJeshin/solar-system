@@ -21,6 +21,17 @@ thiserror = "2.0"
 rfd = "0.14"
 winit = "0.30"
 
+[package.metadata.bundle]
+name              = "Solar System"
+identifier        = "com.jeshin.solar-system"
+version           = "0.16.0"
+copyright         = "Jeshin"
+category          = "Education"
+short_description = "Interactive 3-D solar system learning simulator"
+
+[package.metadata.bundle.osx]
+minimum_system_version = "12.0"
+
 [profile.dev]
 opt-level = 1
 
