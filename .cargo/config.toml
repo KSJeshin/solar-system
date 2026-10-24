@@ -2,3 +2,7 @@
 linker = "x86_64-w64-mingw32-gcc"
 # Static-link libgcc and libstdc++ so the .exe needs no MinGW DLLs at runtime.
 rustflags = ["-C", "link-args=-static -static-libgcc -static-libstdc++"]
+
+[env]
+# cargo-xwin needs llvm-lib from Homebrew LLVM for C build steps targeting MSVC.
+AR_x86_64_pc_windows_msvc = "/opt/homebrew/opt/llvm/bin/llvm-lib"

@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
+use bevy_embedded_assets::{EmbeddedAssetPlugin, PluginMode};
 
 use crate::astronomy::AstronomyPlugin;
 use crate::bodies::BodiesPlugin;
@@ -17,6 +18,7 @@ use crate::ui::UiPlugin;
 
 pub fn run() {
     App::new()
+        .add_plugins(EmbeddedAssetPlugin { mode: PluginMode::ReplaceDefault })
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Solar System Learning Simulator".into(),
