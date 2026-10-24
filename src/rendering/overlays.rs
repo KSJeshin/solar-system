@@ -672,11 +672,89 @@ pub fn draw_horizon(
     draw_ring(&mut gizmos, frame.position + frame.zenith * arc_r, frame.zenith, arc_r * 0.03, 12, Color::srgba(0.55, 0.85, 0.55, 0.55));
 }
 
-/// Sun and Moon sky-path arcs: 25 hourly samples spanning the current solar day.
+/// Return the lower index of the most-recent rise crossing before `now_idx`
+/// and of the next rise crossing after that, plus existence flags.
+/// A rise at pair (i, i+1) means `alts[i] <= 0.0 && alts[i+1] > 0.0`.
+fn find_rise_window(alts: &[f64], now_idx: usize) -> (usize, usize, bool, bool) {
+    let n = alts.len();
+    let mut rise1: Option<usize> = None;
+    for i in (0..now_idx).rev() {
+        if alts[i] <= 0.0 && alts[i + 1] > 0.0 {
+            rise1 = Some(i);
+            break;
+        }
+    }
+    let search_from = rise1.map(|r| r + 2).unwrap_or(1);
+    let mut rise2: Option<usize> = None;
+    for i in search_from..(n - 1) {
+        if alts[i] <= 0.0 && alts[i + 1] > 0.0 {
+            rise2 = Some(i);
+            break;
+        }
+    }
+    let start = rise1.unwrap_or(0);
+    let end   = rise2.unwrap_or(n.saturating_sub(2));
+    (start, end, rise1.is_some(), rise2.is_some())
+}
+
+/// Interpolate to the exact horizon-ring point where altitude crosses 0°.
+fn horizon_cross_pt(pa: Vec3, pb: Vec3, alt_a: f64, alt_b: f64, origin: Vec3, radius: f32) -> Vec3 {
+    let frac = (alt_a / (alt_a - alt_b)).clamp(0.0, 1.0) as f32;
+    let interp = pa.lerp(pb, frac);
+    origin + (interp - origin).normalize() * radius
+}
+
+/// Draw one rise-to-rise arc segment using the supplied gizmo group.
+/// Segments above horizon use `above` colour; below use `below`.
+/// `hz_start`/`hz_end` (when Some) pin the arc endpoints exactly on the horizon ring.
+fn draw_rise_arc<T: GizmoConfigGroup>(
+    gizmos: &mut Gizmos<T>,
+    pts: &[(Vec3, f64)],
+    start: usize,
+    end: usize,
+    hz_start: Option<Vec3>,
+    hz_end: Option<Vec3>,
+    origin: Vec3,
+    radius: f32,
+    above: Color,
+    below: Color,
+) {
+    for i in start..=end {
+        let (pa, alt_a) = if i == start {
+            hz_start.map(|h| (h, 0.0_f64)).unwrap_or((pts[i].0, pts[i].1))
+        } else {
+            (pts[i].0, pts[i].1)
+        };
+        let (pb, alt_b) = if i == end {
+            hz_end.map(|h| (h, 0.0_f64)).unwrap_or((pts[i + 1].0, pts[i + 1].1))
+        } else {
+            (pts[i + 1].0, pts[i + 1].1)
+        };
+
+        if alt_a >= 0.0 && alt_b >= 0.0 {
+            gizmos.line(pa, pb, above);
+        } else if alt_a < 0.0 && alt_b < 0.0 {
+            gizmos.line(pa, pb, below);
+        } else if alt_a >= 0.0 {
+            let hz = horizon_cross_pt(pa, pb, alt_a, alt_b, origin, radius);
+            gizmos.line(pa, hz, above);
+            gizmos.line(hz, pb, below);
+        } else {
+            let hz = horizon_cross_pt(pa, pb, alt_a, alt_b, origin, radius);
+            gizmos.line(pa, hz, below);
+            gizmos.line(hz, pb, above);
+        }
+    }
+}
+
+/// Sun and Moon sky-path arcs: one complete rise-to-rise cycle centred on now.
+/// Arc curves are only drawn when the horizon overlay is also enabled; the
+/// current-position small-ring markers follow the path switch alone.
 pub fn draw_body_paths(
-    mut gizmos: Gizmos,
+    mut gizmos: Gizmos<PathOverlayGizmos>,
     sun_path_visible: Res<SunPathVisible>,
     moon_path_visible: Res<MoonPathVisible>,
+    horizon_visible: Res<HorizonVisible>,
     frame: Res<crate::camera::controller::SurfaceWorldFrame>,
     sim_state: Res<CurrentSimState>,
     active_model: Res<ActiveModel>,
@@ -688,92 +766,176 @@ pub fn draw_body_paths(
     }
     let arc_r = frame.earth_r * 2.2;
     let t0 = sim_state.0.time.seconds;
+    let draw_arcs = horizon_visible.0;
 
-    // 25 samples: -12 h … +12 h in 1 h steps
-    const N: i32 = 25;
-    let mut sun_prev: Option<(Vec3, f64)> = None;
-    let mut moon_prev: Option<(Vec3, f64)> = None;
-
-    for i in 0..N {
-        let dt = (i - N / 2) as f64 * 3600.0;
-        let t = SimTime::from_seconds(t0 + dt);
-        let s = active_model.0.evaluate(t);
-
-        let (zen, nor, eas) = observer_local_frame(lat_deg.0, lon_deg.0, s.earth.orientation);
-        let zenith_b = Vec3::new(zen.x as f32,  zen.z as f32, -zen.y as f32);
-        let north_b  = Vec3::new(nor.x as f32,  nor.z as f32, -nor.y as f32);
-        let east_b   = Vec3::new(eas.x as f32,  eas.z as f32, -eas.y as f32);
-
-        let sky_point = |alt_deg: f64, az_deg: f64| -> Vec3 {
-            let yaw   = az_deg.to_radians() as f32;
-            let pitch = alt_deg.to_radians() as f32;
-            frame.position
-                + (north_b * pitch.cos() * yaw.cos()
-                    + east_b * pitch.cos() * yaw.sin()
-                    + zenith_b * pitch.sin())
-                .normalize()
-                * arc_r
-        };
-
-        if sun_path_visible.0 {
-            let sun_dir = (s.sun.position_m - s.earth.position_m).normalize();
-            let (alt, az) = altitude_azimuth(sun_dir, zen, nor, eas);
-            let pt = sky_point(alt, az);
-            if let Some((prev_pt, prev_alt)) = sun_prev {
-                // Draw line segment above the below-horizon threshold
-                if alt > -8.0 || prev_alt > -8.0 {
-                    let alpha = if alt > 0.0 && prev_alt > 0.0 { 0.75_f32 } else { 0.25 };
-                    gizmos.line(prev_pt, pt, Color::srgba(1.0, 0.75, 0.15, alpha));
-                }
-            }
-            sun_prev = Some((pt, alt));
-        }
-
-        if moon_path_visible.0 {
-            let moon_dir = (s.moon.position_m - s.earth.position_m).normalize();
-            let (alt, az) = altitude_azimuth(moon_dir, zen, nor, eas);
-            let pt = sky_point(alt, az);
-            if let Some((prev_pt, prev_alt)) = moon_prev {
-                if alt > -8.0 || prev_alt > -8.0 {
-                    let alpha = if alt > 0.0 && prev_alt > 0.0 { 0.75_f32 } else { 0.25 };
-                    gizmos.line(prev_pt, pt, Color::srgba(0.55, 0.68, 0.95, alpha));
-                }
-            }
-            moon_prev = Some((pt, alt));
-        }
-    }
-
-    // Current-position dot for each visible body
-    let s_now = &sim_state.0;
-    let (zen, nor, eas) = observer_local_frame(lat_deg.0, lon_deg.0, s_now.earth.orientation);
-    let zenith_b = Vec3::new(zen.x as f32, zen.z as f32, -zen.y as f32);
-    let north_b  = Vec3::new(nor.x as f32, nor.z as f32, -nor.y as f32);
-    let east_b   = Vec3::new(eas.x as f32, eas.z as f32, -eas.y as f32);
-    let sky_now = |alt_deg: f64, az_deg: f64| -> Vec3 {
-        let yaw = az_deg.to_radians() as f32;
+    // All arc projections use the CURRENT observer frame (frame.north/east/zenith).
+    // Using per-sample time-varying vectors would scatter arc points across the full
+    // Bevy sphere as Earth rotates, putting most segments behind the Earth mesh where
+    // normal depth testing hides them.  Fixing the projection frame keeps the whole
+    // arc on the observer-facing hemisphere and visible from the orbit camera.
+    let sky_point = |alt_deg: f64, az_deg: f64| -> Vec3 {
+        let yaw   = az_deg.to_radians() as f32;
         let pitch = alt_deg.to_radians() as f32;
         frame.position
-            + (north_b * pitch.cos() * yaw.cos()
-                + east_b * pitch.cos() * yaw.sin()
-                + zenith_b * pitch.sin())
+            + (frame.north * pitch.cos() * yaw.cos()
+                + frame.east  * pitch.cos() * yaw.sin()
+                + frame.zenith * pitch.sin())
             .normalize()
             * arc_r
     };
 
+    // 97 samples: -24 h … +24 h in 30-minute steps.
+    const N: usize = 97;
+    const NOW: usize = N / 2; // index 48 = t = 0
+    const STEP_S: f64 = 1800.0;
+
+    let mut sun_pts:  Vec<(Vec3, f64)> = Vec::with_capacity(N);
+    let mut moon_pts: Vec<(Vec3, f64)> = Vec::with_capacity(N);
+
+    for i in 0..N {
+        let dt = (i as i32 - NOW as i32) as f64 * STEP_S;
+        let t = SimTime::from_seconds(t0 + dt);
+        let s = active_model.0.evaluate(t);
+        // Time-varying local frame used only for the alt/az calculation, not for projection.
+        let (zen, nor, eas) = observer_local_frame(lat_deg.0, lon_deg.0, s.earth.orientation);
+
+        if sun_path_visible.0 {
+            let dir = (s.sun.position_m - s.earth.position_m).normalize();
+            let (alt, az) = altitude_azimuth(dir, zen, nor, eas);
+            sun_pts.push((sky_point(alt, az), alt));
+        }
+        if moon_path_visible.0 {
+            let dir = (s.moon.position_m - s.earth.position_m).normalize();
+            let (alt, az) = altitude_azimuth(dir, zen, nor, eas);
+            moon_pts.push((sky_point(alt, az), alt));
+        }
+    }
+
+    // Rise-aligned arc: one complete rise-to-rise cycle containing "now".
+    // Bright above horizon, faint ghost below; endpoints pinned exactly on horizon ring.
+    if draw_arcs {
+        if sun_path_visible.0 && !sun_pts.is_empty() {
+            let alts: Vec<f64> = sun_pts.iter().map(|p| p.1).collect();
+            let (start, end, has_r1, has_r2) = find_rise_window(&alts, NOW);
+            let hz1 = has_r1.then(|| horizon_cross_pt(
+                sun_pts[start].0, sun_pts[start + 1].0,
+                sun_pts[start].1, sun_pts[start + 1].1, frame.position, arc_r));
+            let hz2 = has_r2.then(|| horizon_cross_pt(
+                sun_pts[end].0, sun_pts[end + 1].0,
+                sun_pts[end].1, sun_pts[end + 1].1, frame.position, arc_r));
+            draw_rise_arc(&mut gizmos, &sun_pts, start, end, hz1, hz2,
+                frame.position, arc_r,
+                Color::srgba(1.00, 0.75, 0.15, 0.82),
+                Color::srgba(1.00, 0.75, 0.15, 0.18));
+        }
+        if moon_path_visible.0 && !moon_pts.is_empty() {
+            let alts: Vec<f64> = moon_pts.iter().map(|p| p.1).collect();
+            let (start, end, has_r1, has_r2) = find_rise_window(&alts, NOW);
+            let hz1 = has_r1.then(|| horizon_cross_pt(
+                moon_pts[start].0, moon_pts[start + 1].0,
+                moon_pts[start].1, moon_pts[start + 1].1, frame.position, arc_r));
+            let hz2 = has_r2.then(|| horizon_cross_pt(
+                moon_pts[end].0, moon_pts[end + 1].0,
+                moon_pts[end].1, moon_pts[end + 1].1, frame.position, arc_r));
+            draw_rise_arc(&mut gizmos, &moon_pts, start, end, hz1, hz2,
+                frame.position, arc_r,
+                Color::srgba(0.55, 0.68, 0.95, 0.82),
+                Color::srgba(0.55, 0.68, 0.95, 0.18));
+        }
+    }
+
+    // Current-position dot for each visible body (always follows path switch alone).
+    let s_now = &sim_state.0;
+    let (zen, nor, eas) = observer_local_frame(lat_deg.0, lon_deg.0, s_now.earth.orientation);
+
     if sun_path_visible.0 {
-        let sun_dir = (s_now.sun.position_m - s_now.earth.position_m).normalize();
-        let (alt, az) = altitude_azimuth(sun_dir, zen, nor, eas);
-        let pt = sky_now(alt, az);
+        let dir = (s_now.sun.position_m - s_now.earth.position_m).normalize();
+        let (alt, az) = altitude_azimuth(dir, zen, nor, eas);
+        let pt = sky_point(alt, az);
         let normal = (pt - frame.position).normalize();
         draw_ring(&mut gizmos, pt, normal, arc_r * 0.045, 12, Color::srgba(1.0, 0.9, 0.3, 0.95));
     }
-
     if moon_path_visible.0 {
-        let moon_dir = (s_now.moon.position_m - s_now.earth.position_m).normalize();
-        let (alt, az) = altitude_azimuth(moon_dir, zen, nor, eas);
-        let pt = sky_now(alt, az);
+        let dir = (s_now.moon.position_m - s_now.earth.position_m).normalize();
+        let (alt, az) = altitude_azimuth(dir, zen, nor, eas);
+        let pt = sky_point(alt, az);
         let normal = (pt - frame.position).normalize();
         draw_ring(&mut gizmos, pt, normal, arc_r * 0.04, 12, Color::srgba(0.7, 0.8, 1.0, 0.95));
+    }
+}
+
+// ── Cardinal direction labels on the horizon ring ────────────────────────────
+
+/// N / E / S / W label placed on the horizon ring for the surface observer.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub enum CardinalLabel { N, E, S, W }
+
+/// Spawn the four hidden text entities once at startup.
+pub fn spawn_cardinal_labels(mut commands: Commands) {
+    for dir in [CardinalLabel::N, CardinalLabel::E, CardinalLabel::S, CardinalLabel::W] {
+        let (text, color) = match dir {
+            CardinalLabel::N => ("N", Color::srgb(0.40, 0.65, 1.00)),
+            CardinalLabel::E => ("E", Color::srgb(0.85, 0.85, 0.85)),
+            CardinalLabel::S => ("S", Color::srgb(1.00, 0.40, 0.30)),
+            CardinalLabel::W => ("W", Color::srgb(0.85, 0.85, 0.85)),
+        };
+        commands.spawn((
+            Text::new(text),
+            TextFont { font_size: 13.0, ..default() },
+            TextColor(color),
+            Node { position_type: PositionType::Absolute, ..default() },
+            ZIndex(175),
+            Visibility::Hidden,
+            dir,
+        ));
+    }
+}
+
+/// Project the four horizon-ring cardinal points to screen space each frame.
+/// Labels are hidden when the horizon overlay is off, when a point is off-screen,
+/// or when the observer is at a pole that makes N or S degenerate.
+pub fn update_cardinal_labels(
+    visible: Res<HorizonVisible>,
+    lat_deg: Res<ObserverLatDeg>,
+    frame: Res<crate::camera::controller::SurfaceWorldFrame>,
+    camera_q: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut labels: Query<(&CardinalLabel, &mut Node, &mut Visibility)>,
+) {
+    if !visible.0 || frame.earth_r < 1e-6 {
+        for (_, _, mut v) in labels.iter_mut() { *v = Visibility::Hidden; }
+        return;
+    }
+    let Ok((camera, cam_gt)) = camera_q.get_single() else { return };
+    let Ok(window) = windows.get_single() else { return };
+    let win_size = Vec2::new(window.width(), window.height());
+    let arc_r = frame.earth_r * 2.2;
+    let lat = lat_deg.0;
+
+    for (dir, mut node, mut vis) in labels.iter_mut() {
+        // N is degenerate at the north pole; S is degenerate at the south pole.
+        let pole_hidden = (*dir == CardinalLabel::N && lat >= 89.0)
+            || (*dir == CardinalLabel::S && lat <= -89.0);
+        if pole_hidden {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        let world_pos = match dir {
+            CardinalLabel::N => frame.position + frame.north * arc_r,
+            CardinalLabel::E => frame.position + frame.east  * arc_r,
+            CardinalLabel::S => frame.position - frame.north * arc_r,
+            CardinalLabel::W => frame.position - frame.east  * arc_r,
+        };
+        match camera.world_to_viewport(cam_gt, world_pos) {
+            Ok(vp) if vp.x > 5.0 && vp.y > 5.0
+                   && vp.x < win_size.x - 5.0
+                   && vp.y < win_size.y - 5.0 => {
+                node.left = Val::Px(vp.x - 6.0);
+                node.top  = Val::Px(vp.y - 8.0);
+                *vis = Visibility::Inherited;
+            }
+            _ => { *vis = Visibility::Hidden; }
+        }
     }
 }
 
@@ -1178,6 +1340,16 @@ pub struct SurfaceViewGizmos;
 pub fn configure_surface_view_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<SurfaceViewGizmos>();
     config.render_layers = RenderLayers::layer(1);
+}
+
+/// Gizmo group for sky-path arcs.  depth_bias = -1.0 ensures arc segments
+/// render in front of the Earth mesh so underground ghost arcs are visible.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct PathOverlayGizmos;
+
+pub fn configure_path_overlay_gizmos(mut store: ResMut<GizmoConfigStore>) {
+    let (config, _) = store.config_mut::<PathOverlayGizmos>();
+    config.depth_bias = -1.0;
 }
 
 /// Draw the Moon orbit ring in the surface observer window.

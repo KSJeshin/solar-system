@@ -25,12 +25,13 @@ use orientation::{
     TerminatorVisible, TropicsLatLinesVisible,
 };
 use overlays::{
-    configure_surface_view_gizmos, draw_body_paths, draw_earth_eq_plane,
-    draw_equators, draw_geo_grid, draw_horizon, draw_inertial_ref, draw_lunar_nodes,
-    draw_moon_orbit_surface, draw_observer, draw_orbit_trails, draw_rotation_axes, draw_sun_rays,
-    draw_terminator, draw_tropic_circles, spawn_month_labels, spawn_plane_meshes, spawn_shadow_cones,
-    update_ecliptic_plane_mesh, update_lunar_node_plane_mesh, update_month_labels,
-    update_shadow_cone_transforms, SurfaceViewGizmos,
+    configure_path_overlay_gizmos, configure_surface_view_gizmos, draw_body_paths,
+    draw_earth_eq_plane, draw_equators, draw_geo_grid, draw_horizon, draw_inertial_ref,
+    draw_lunar_nodes, draw_moon_orbit_surface, draw_observer, draw_orbit_trails,
+    draw_rotation_axes, draw_sun_rays, draw_terminator, draw_tropic_circles,
+    spawn_cardinal_labels, spawn_month_labels, spawn_plane_meshes, spawn_shadow_cones,
+    update_cardinal_labels, update_ecliptic_plane_mesh, update_lunar_node_plane_mesh,
+    update_month_labels, update_shadow_cone_transforms, PathOverlayGizmos, SurfaceViewGizmos,
 };
 use scale::{BodySizeMultipliers, CustomMoonDistFactor, DisplayScaleMode, ScaleConfig, sync_scale_config};
 pub use performance::{GizmoSegments, PerformanceProfile};
@@ -41,6 +42,7 @@ pub struct RenderingPlugin;
 impl Plugin for RenderingPlugin {
     fn build(&self, app: &mut App) {
         app.init_gizmo_group::<SurfaceViewGizmos>()
+            .init_gizmo_group::<PathOverlayGizmos>()
             .init_resource::<PerformanceProfile>()
             .init_resource::<GizmoSegments>()
             .init_resource::<ScaleConfig>()
@@ -83,7 +85,9 @@ impl Plugin for RenderingPlugin {
                     spawn_orb_overlay,
                     spawn_moon_phase_overlay,
                     configure_surface_view_gizmos,
+                    configure_path_overlay_gizmos,
                     spawn_month_labels,
+                    spawn_cardinal_labels,
                     spawn_shadow_cones,
                     spawn_plane_meshes,
                 ),
@@ -118,6 +122,7 @@ impl Plugin for RenderingPlugin {
                     draw_horizon,
                     draw_body_paths,
                     update_month_labels,
+                    update_cardinal_labels,
                     draw_moon_orbit_surface,
                 ),
             );
