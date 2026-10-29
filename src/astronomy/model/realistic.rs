@@ -63,6 +63,26 @@ fn orbital_pole_from_elements(elements: &KeplerianElements) -> DVec3 {
     DVec3::new(o.sin() * i.sin(), -o.cos() * i.sin(), i.cos())
 }
 
+/// Moon spin-axis tilt to the ecliptic pole (Cassini state, IAU WGCCRE 2015).
+/// The spin pole sits 1.543° from the ecliptic pole, on the OPPOSITE horizontal
+/// side from the orbital pole (5.145°). Together they satisfy Cassini's third law:
+/// ecliptic pole, spin pole, and orbital pole are always coplanar.
+const CASSINI_SPIN_TILT_RAD: f64 = 1.543 * std::f64::consts::PI / 180.0;
+
+/// Compute the Moon's Cassini spin pole in the ecliptic J2000.0 frame.
+///
+/// p_M = (−sin I · sin Ω,  sin I · cos Ω,  cos I)
+///
+/// Signs are opposite to the orbital pole formula, placing the spin pole on the
+/// complementary side of the ecliptic pole from the orbital node direction.
+fn cassini_spin_pole(omega_m_rad: f64) -> DVec3 {
+    DVec3::new(
+        -CASSINI_SPIN_TILT_RAD.sin() * omega_m_rad.sin(),
+         CASSINI_SPIN_TILT_RAD.sin() * omega_m_rad.cos(),
+         CASSINI_SPIN_TILT_RAD.cos(),
+    ).normalize()
+}
+
 /// Half-angle of Moon's equatorial plane inclination to its orbital plane (Cassini 3rd law).
 /// Source: ~6.688° — difference between orbital inclination to ecliptic (5.145°)
 /// and equatorial inclination to ecliptic (1.543°) in the opposing Cassini configuration.
@@ -145,8 +165,14 @@ impl AstronomyModel for RealisticModel {
             orientation: rotation_at(&earth_rot, time),
         };
 
-        let moon_pole = orbital_pole_from_elements(&moon_elements);
-        let mut moon_orientation = tidal_lock_orientation(moon_pos_rel, moon_pole);
+        // Orbital pole: perpendicular to the orbital plane, guarantees body-X stays
+        // exactly toward Earth after tidal_lock_orientation's reorthogonalisation.
+        let orbital_pole = orbital_pole_from_elements(&moon_elements);
+        // Cassini spin pole: the physical spin axis (1.543° from ecliptic north,
+        // opposite side from the orbital pole). Used only for libration rotation axes.
+        let spin_pole = cassini_spin_pole(moon_elements.omega_rad);
+
+        let mut moon_orientation = tidal_lock_orientation(moon_pos_rel, orbital_pole);
 
         if self.params.libration {
             // Use the Meeus M' (Moon mean anomaly) for consistency with the series position.
@@ -163,12 +189,12 @@ impl AstronomyModel for RealisticModel {
             let arg_lat   = moon_elements.arg_periapsis_rad + true_anom;
             let delta_lat = MOON_EQUATOR_TO_ORBIT_RAD * arg_lat.sin();
 
-            // Longitude: rock east/west around orbital pole.
-            let lon_rot = DQuat::from_axis_angle(moon_pole, delta_lon);
+            // Longitude: rock east/west around the Cassini spin pole.
+            let lon_rot = DQuat::from_axis_angle(spin_pole, delta_lon);
 
-            // Latitude: rock north/south around the east direction.
+            // Latitude: rock north/south around the east direction (relative to spin pole).
             let toward_earth = (-moon_pos_rel).normalize();
-            let east = moon_pole.cross(toward_earth);
+            let east = spin_pole.cross(toward_earth);
             if east.length_squared() > 0.01 {
                 let lat_rot = DQuat::from_axis_angle(east.normalize(), delta_lat);
                 moon_orientation = lat_rot * (lon_rot * moon_orientation);
@@ -468,6 +494,103 @@ mod tests {
         };
         assert!(found_crossing(6.58),  "No node crossing near t=6.58d (descending)");
         assert!(found_crossing(20.23), "No node crossing near t=20.23d (ascending)");
+    }
+
+    // ── MP-3: Cassini spin pole geometry (A1–A9) ─────────────────────────────
+
+    #[test]
+    fn mp3_a1_cassini_pole_is_unit_vector() {
+        for omega_deg in [0.0_f64, 90.0, 125.044, 180.0, 270.0, 360.0] {
+            let p = cassini_spin_pole(omega_deg.to_radians());
+            assert!(
+                (p.length() - 1.0).abs() < 1e-12,
+                "omega={omega_deg}°: |p_M| = {}", p.length()
+            );
+        }
+    }
+
+    #[test]
+    fn mp3_a2_cassini_tilt_from_ecliptic_pole_is_1_543_deg() {
+        let ecliptic_z = DVec3::Z;
+        for omega_deg in [0.0_f64, 90.0, 125.044, 180.0, 270.0] {
+            let p = cassini_spin_pole(omega_deg.to_radians());
+            let tilt_deg = p.dot(ecliptic_z).clamp(-1.0, 1.0).acos().to_degrees();
+            assert!(
+                (tilt_deg - 1.543).abs() < 0.001,
+                "omega={omega_deg}°: tilt = {tilt_deg:.4}°, expected 1.543°"
+            );
+        }
+    }
+
+    #[test]
+    fn mp3_a3_cassini_and_orbital_poles_have_opposite_xy_projections() {
+        // p_M · n_M = cos(I+i) ≈ 0.993 (both near ecliptic north — plan A3 description
+        // was incorrect). The correct "opposite sides" property: their XY projections
+        // point in opposite horizontal directions, so p_M.x*n_M.x + p_M.y*n_M.y < 0.
+        let i = MOON_INCLINATION_RAD;
+        for omega_deg in [30.0_f64, 90.0, 125.044, 180.0, 240.0, 300.0] {
+            let omega = omega_deg.to_radians();
+            let p = cassini_spin_pole(omega);
+            // Orbital pole: (sin Ω sin i, -cos Ω sin i, cos i)
+            let n = DVec3::new(omega.sin() * i.sin(), -omega.cos() * i.sin(), i.cos());
+            let xy_dot = p.x * n.x + p.y * n.y;
+            assert!(
+                xy_dot < 0.0,
+                "omega={omega_deg}°: XY dot = {xy_dot:.6} (expected negative — opposite horizontal tilt)"
+            );
+        }
+    }
+
+    #[test]
+    fn mp3_a4_cassini_coplanarity_triple_product_near_zero() {
+        // Cassini's 3rd law: ecliptic pole Z, spin pole p_M, orbital pole n_M are coplanar.
+        // Test: Z · (p_M × n_M) ≈ 0.
+        let i = MOON_INCLINATION_RAD;
+        for omega_deg in [0.0_f64, 90.0, 125.044, 180.0, 270.0] {
+            let omega = omega_deg.to_radians();
+            let p = cassini_spin_pole(omega);
+            let n = DVec3::new(omega.sin() * i.sin(), -omega.cos() * i.sin(), i.cos());
+            let triple = DVec3::Z.dot(p.cross(n));
+            assert!(
+                triple.abs() < 1e-6,
+                "omega={omega_deg}°: Z·(p×n) = {triple:.2e} (expected ~0)"
+            );
+        }
+    }
+
+    #[test]
+    fn mp3_a5_cassini_pole_completes_full_precession_cycle() {
+        let one_nodal_cycle_days = 360.0 / MOON_NODE_REGRESSION_RATE_DEG_PER_DAY.abs();
+        let p0 = cassini_spin_pole(moon_elements(SimTime::EPOCH).omega_rad);
+        let p1 = cassini_spin_pole(moon_elements(SimTime::from_days(one_nodal_cycle_days)).omega_rad);
+        let dot = p0.dot(p1);
+        assert!((dot - 1.0).abs() < 1e-10, "Cassini pole drift after one nodal cycle: dot={dot}");
+    }
+
+    #[test]
+    fn mp3_a6_cassini_pole_j2000_numerical_values() {
+        // OMEGA_M at J2000.0 = 125.044° = 2.1826 rad (MOON_ASCENDING_NODE_J2000_RAD).
+        let p = cassini_spin_pole(MOON_ASCENDING_NODE_J2000_RAD);
+        assert!((p.x - (-0.02205)).abs() < 1e-4, "p_M.x = {:.5}, expected -0.02205", p.x);
+        assert!((p.y - (-0.01544)).abs() < 1e-4, "p_M.y = {:.5}, expected -0.01544", p.y);
+        assert!((p.z -   0.99964 ).abs() < 1e-4, "p_M.z = {:.5}, expected  0.99964", p.z);
+    }
+
+    #[test]
+    fn mp3_a7_tidal_lock_still_maintained_with_cassini_pole() {
+        // Tidal lock uses the orbital pole (not Cassini) for base orientation,
+        // so the Earth-facing guarantee is preserved regardless of the Cassini change.
+        let m = model(); // libration = false
+        for days in [0.0_f64, 7.0, 14.0, 21.0] {
+            let s = m.evaluate(SimTime::from_days(days));
+            let toward_earth = (s.earth.position_m - s.moon.position_m).normalize();
+            let moon_facing  = s.moon.orientation * DVec3::X;
+            let dot = toward_earth.dot(moon_facing);
+            assert!(
+                (dot - 1.0).abs() < 1e-5,
+                "day={days}: tidal lock dot={dot:.8} with Cassini spin pole (libration=false)"
+            );
+        }
     }
 
     // ── MP-2: B6 — series vs Keplerian longitude difference ──────────────────
