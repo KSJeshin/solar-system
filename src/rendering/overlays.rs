@@ -46,15 +46,23 @@ pub fn draw_orbit_trails(
     let sun_pos     = scale.ecliptic_to_bevy(state.sun.position_m);
     let earth_pos   = scale.ecliptic_to_bevy(state.earth.position_m);
     let moon_offset = state.moon.position_m - state.earth.position_m;
-    let moon_pos    = earth_pos
-        + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+    let moon_pos    = earth_pos + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+    // EMB display position: amplify the EMB-Earth offset with moon_distance_factor so
+    // the EMB sits correctly between Earth and Moon in the exaggerated display space.
+    // Earth, EMB, Moon are always strictly collinear; the two lines below share that line.
+    let emb_offset  = state.emb_position_m - state.earth.position_m;
+    let emb_pos     = earth_pos + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
 
     // ── Body lines ────────────────────────────────────────────────────────────
+    // All lines radiate from the EMB — the physical centre of the Earth-Moon system.
+    // EMB→Moon and EMB→Earth are always collinear (Earth-EMB-Moon are colinear by definition).
     if show_lines {
-        gizmos.line(earth_pos, sun_pos,
-            Color::srgba(1.00, 0.88, 0.35, 0.22)); // Earth-Sun
-        gizmos.line(earth_pos, moon_pos,
-            Color::srgba(0.62, 0.62, 0.80, 0.28)); // Earth-Moon
+        gizmos.line(emb_pos, sun_pos,
+            Color::srgba(1.00, 0.88, 0.35, 0.22)); // EMB-Sun
+        gizmos.line(emb_pos, moon_pos,
+            Color::srgba(0.62, 0.62, 0.80, 0.28)); // EMB-Moon
+        gizmos.line(emb_pos, earth_pos,
+            Color::srgba(0.30, 0.72, 0.50, 0.35)); // EMB-Earth (shows Earth's wobble offset)
     }
 
     if !show_orbits { return; }
@@ -63,19 +71,17 @@ pub fn draw_orbit_trails(
 
     // ── Earth orbit ───────────────────────────────────────────────────────────
     if realistic {
-        // Keplerian ellipse: ω = argument of periapsis in the ecliptic plane.
-        // Ecliptic periapsis direction (cos ω, sin ω, 0) → Bevy (x, z=0, -y) = (cos ω, 0, -sin ω).
+        // Keplerian ellipse centred on the EMB's orbit (focus at Sun).
         let w = EARTH_ARG_PERIAPSIS_RAD as f32;
         let a = (EARTH_SEMI_MAJOR_AXIS_M * scale.display_per_m) as f32;
         let e = overrides.eccentricity as f32;
         let peri_dir  = Vec3::new( w.cos(), 0.0, -w.sin());
-        let minor_dir = Vec3::new(-w.sin(), 0.0, -w.cos()); // CCW from above (+Y) in ecliptic XZ plane
+        let minor_dir = Vec3::new(-w.sin(), 0.0, -w.cos());
         draw_ellipse_orbit(&mut gizmos, sun_pos, peri_dir, minor_dir, a, e, segs.orbit_major,
             Color::srgba(0.30, 0.48, 0.82, 0.30));
         draw_ellipse_arrow(&mut gizmos, sun_pos, peri_dir, minor_dir, a, e, PI * 0.75,
             Color::srgba(0.40, 0.58, 0.92, 0.70));
     } else {
-        // Use EMB distance from Sun so the ring traces the true barycentre path.
         let earth_r      = (state.emb_position_m - state.sun.position_m).length();
         let earth_r_disp = (earth_r * scale.display_per_m) as f32;
         draw_ring(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp, segs.orbit_major,
@@ -85,16 +91,16 @@ pub fn draw_orbit_trails(
     }
 
     // ── Moon orbit ────────────────────────────────────────────────────────────
-    // Dynamic ring centred on the EMB (Moon orbits the barycentre, not Earth's
-    // geometric centre). Radius = Moon-EMB distance so the Moon sphere always lies
-    // exactly on the ring regardless of Meeus perturbations.
-    let emb_pos     = scale.ecliptic_to_bevy(state.emb_position_m);
-    let moon_r      = (state.moon.position_m - state.emb_position_m).length();
-    let moon_r_disp = (moon_r * scale.display_per_m * scale.moon_distance_factor) as f32;
-    let moon_normal = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, state.moon_omega_rad as f32);
-    draw_ring(&mut gizmos, emb_pos, moon_normal, moon_r_disp, segs.orbit_minor,
+    let moon_vec    = moon_pos - emb_pos;
+    let moon_dir    = moon_vec.normalize_or_zero();
+    let moon_r_disp = moon_vec.length();
+    let kep_normal  = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, state.moon_omega_rad as f32);
+    // Gram-Schmidt: tilt the ring normal so the ring plane exactly contains moon_pos,
+    // correcting for Meeus latitude perturbations (~1880 km off the Keplerian plane).
+    let ring_normal = (kep_normal - moon_dir * moon_dir.dot(kep_normal)).normalize_or_zero();
+    draw_ring(&mut gizmos, emb_pos, ring_normal, moon_r_disp, segs.orbit_minor,
         Color::srgba(0.50, 0.50, 0.68, 0.25));
-    draw_orbit_arrow(&mut gizmos, emb_pos, moon_normal, moon_r_disp,
+    draw_orbit_arrow(&mut gizmos, emb_pos, ring_normal, moon_r_disp,
         PI * 0.75, Color::srgba(0.60, 0.60, 0.78, 0.65));
 }
 
@@ -423,42 +429,41 @@ pub fn draw_lunar_nodes(
     visible: Res<LunarNodesVisible>,
     sim_state: Res<CurrentSimState>,
     scale: Res<ScaleConfig>,
-    model_kind: Res<SimModelKind>,
     overrides: Res<ExperimentOverrides>,
 ) {
     if !visible.0 { return; }
-    let state   = &sim_state.0;
-    // Node positions are measured from the EMB (the Moon orbits the barycentre).
-    let emb_pos = scale.ecliptic_to_bevy(state.emb_position_m);
-    let a       = (MOON_SEMI_MAJOR_AXIS_M * scale.display_per_m * scale.moon_distance_factor) as f32;
-    let omega   = state.moon_omega_rad as f32;
-    let node_dir  = Vec3::new(omega.cos(), 0.0, -omega.sin());
-    let moon_normal = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, omega);
+    let state       = &sim_state.0;
+    let earth_pos   = scale.ecliptic_to_bevy(state.earth.position_m);
+    let moon_offset = state.moon.position_m - state.earth.position_m;
+    let moon_pos    = earth_pos + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+    let emb_offset  = state.emb_position_m - state.earth.position_m;
+    let emb_pos     = earth_pos + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
 
-    // Node distances — orbit equation r = a(1-e²)/(1+e·cos f).
-    // Ascending node: f = -ω → cos f = cos ω;  Descending: f = π-ω → cos f = -cos ω.
-    let (r_asc, r_desc) = if *model_kind == SimModelKind::Realistic {
-        let w            = state.moon_arg_periapsis_rad as f32;
-        let e            = MOON_ECCENTRICITY as f32;
-        let one_minus_e2 = 1.0 - e * e;
-        (a * one_minus_e2 / (1.0 + e * w.cos()),
-         a * one_minus_e2 / (1.0 - e * w.cos()))
-    } else {
-        (a, a)
-    };
+    let moon_vec    = moon_pos - emb_pos;
+    let moon_dir    = moon_vec.normalize_or_zero();
+    let moon_r_disp = moon_vec.length();
 
-    let tang   = moon_normal.cross(node_dir).normalize();
-    let arm    = a * 0.09;
+    // Gram-Schmidt ring normal — identical to draw_orbit_trails so nodes align with the ring.
+    let omega       = state.moon_omega_rad as f32;
+    let kep_normal  = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, omega);
+    let ring_normal = (kep_normal - moon_dir * moon_dir.dot(kep_normal)).normalize_or_zero();
+
+    // Project node direction onto the ring plane so nodes sit exactly on the ring edge.
+    let node_dir_raw = Vec3::new(omega.cos(), 0.0, -omega.sin());
+    let node_dir = (node_dir_raw - ring_normal * node_dir_raw.dot(ring_normal)).normalize_or_zero();
+
+    let tang   = ring_normal.cross(node_dir).normalize();
+    let arm    = moon_r_disp * 0.09;
     let asc_c  = Color::srgba(0.90, 0.58, 0.22, 0.92);
     let desc_c = Color::srgba(0.62, 0.45, 0.92, 0.92);
 
-    let asc_pos  = emb_pos + node_dir * r_asc;
+    let asc_pos  = emb_pos + node_dir * moon_r_disp;
     gizmos.line(asc_pos - tang        * arm, asc_pos + tang        * arm, asc_c);
-    gizmos.line(asc_pos - moon_normal * arm, asc_pos + moon_normal * arm, asc_c);
+    gizmos.line(asc_pos - ring_normal * arm, asc_pos + ring_normal * arm, asc_c);
 
-    let desc_pos = emb_pos - node_dir * r_desc;
+    let desc_pos = emb_pos - node_dir * moon_r_disp;
     gizmos.line(desc_pos - tang        * arm, desc_pos + tang        * arm, desc_c);
-    gizmos.line(desc_pos - moon_normal * arm, desc_pos + moon_normal * arm, desc_c);
+    gizmos.line(desc_pos - ring_normal * arm, desc_pos + ring_normal * arm, desc_c);
 }
 
 /// Reposition the lunar orbital plane transparent disc mesh each frame.
@@ -472,18 +477,25 @@ pub fn update_lunar_node_plane_mesh(
     let Ok((mut tf, mut vis)) = query.get_single_mut() else { return };
     if !visible.0 { *vis = Visibility::Hidden; return; }
 
-    let emb_pos = scale.ecliptic_to_bevy(sim_state.0.emb_position_m);
-    let a = (MOON_SEMI_MAJOR_AXIS_M * scale.display_per_m * scale.moon_distance_factor) as f32;
+    let earth_pos   = scale.ecliptic_to_bevy(sim_state.0.earth.position_m);
+    let moon_offset = sim_state.0.moon.position_m - sim_state.0.earth.position_m;
+    let moon_pos    = earth_pos + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+    let emb_offset  = sim_state.0.emb_position_m - sim_state.0.earth.position_m;
+    let emb_pos     = earth_pos + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
+    // Use actual Moon-EMB display distance so disc edge matches the orbit ring exactly.
+    let moon_r_disp = (moon_pos - emb_pos).length();
 
-    // Circular disc centred on EMB — matches the orbit ring and lunar node markers.
-    let moon_normal = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, sim_state.0.moon_omega_rad as f32);
+    // Gram-Schmidt: disc normal adjusted so the disc plane exactly contains moon_pos.
+    let moon_dir    = (moon_pos - emb_pos).normalize_or_zero();
+    let kep_normal  = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, sim_state.0.moon_omega_rad as f32);
+    let moon_normal = (kep_normal - moon_dir * moon_dir.dot(kep_normal)).normalize_or_zero();
     let aux   = if moon_normal.dot(Vec3::X).abs() < 0.9 { Vec3::X } else { Vec3::Z };
     let u_dir = moon_normal.cross(aux).normalize();
     let v_dir = moon_normal.cross(u_dir).normalize();
     *tf = Transform {
         translation: emb_pos,
         rotation: Quat::from_mat3(&Mat3::from_cols(u_dir, v_dir, moon_normal)),
-        scale: Vec3::new(a, a, 1.0),
+        scale: Vec3::new(moon_r_disp, moon_r_disp, 1.0),
     };
     *vis = Visibility::Visible;
 }
@@ -980,7 +992,7 @@ pub fn spawn_plane_meshes(
     // Resolution must match the orbit ring segment counts so the disc edge
     // aligns exactly with the orbit gizmo at every zoom level.
     let earth_disc = meshes.add(Circle::new(1.0).mesh().resolution(2880));
-    let moon_disc  = meshes.add(Circle::new(1.0).mesh().resolution(360));
+    let moon_disc  = meshes.add(Circle::new(1.0).mesh().resolution(1440));
 
     commands.spawn((
         Mesh3d(earth_disc),
@@ -1383,12 +1395,18 @@ pub fn draw_moon_orbit_surface(
 ) {
     if !surface_active.0 { return; }
 
-    let state   = &sim_state.0;
-    let emb_pos = scale.ecliptic_to_bevy(state.emb_position_m);
-    let moon_r      = (state.moon.position_m - state.emb_position_m).length();
-    let moon_r_disp = (moon_r * scale.display_per_m * scale.moon_distance_factor) as f32;
-    let moon_normal = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, state.moon_omega_rad as f32);
-    draw_ring(&mut gizmos, emb_pos, moon_normal, moon_r_disp, 360,
+    let state      = &sim_state.0;
+    let earth_pos  = scale.ecliptic_to_bevy(state.earth.position_m);
+    let moon_offset = state.moon.position_m - state.earth.position_m;
+    let moon_pos   = earth_pos + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+    let emb_offset = state.emb_position_m - state.earth.position_m;
+    let emb_pos    = earth_pos + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
+    let moon_vec    = moon_pos - emb_pos;
+    let moon_dir    = moon_vec.normalize_or_zero();
+    let moon_r_disp = moon_vec.length();
+    let kep_normal  = moon_orbit_normal_bevy(overrides.moon_inclination_rad() as f32, state.moon_omega_rad as f32);
+    let ring_normal = (kep_normal - moon_dir * moon_dir.dot(kep_normal)).normalize_or_zero();
+    draw_ring(&mut gizmos, emb_pos, ring_normal, moon_r_disp, 360,
         Color::srgba(0.50, 0.50, 0.85, 0.45));
 }
 
@@ -1403,8 +1421,10 @@ pub fn draw_barycentre(
     bodies: Query<(&BodyMarker, &Transform)>,
 ) {
     if !visible.0 { return; }
-    let state   = &sim_state.0;
-    let emb_pos = scale.ecliptic_to_bevy(state.emb_position_m);
+    let state      = &sim_state.0;
+    let earth_pos  = scale.ecliptic_to_bevy(state.earth.position_m);
+    let emb_offset = state.emb_position_m - state.earth.position_m;
+    let emb_pos    = earth_pos + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
 
     // Arm length: 1/4 of Earth's display radius, so the marker scales with zoom.
     let earth_r = bodies

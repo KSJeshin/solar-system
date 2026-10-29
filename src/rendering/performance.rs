@@ -56,7 +56,7 @@ impl GizmoSegments {
         let s = p.gizmo_scale();
         Self {
             orbit_major: ((2880.0 * s) as u32).max(12),
-            orbit_minor: ((360.0  * s) as u32).max(12),
+            orbit_minor: ((1440.0 * s) as u32).max(12),
             ring_medium: ((64.0   * s) as u32).max(8),
         }
     }

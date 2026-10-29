@@ -6,7 +6,7 @@ use crate::astronomy::{
         eccentric_to_true_anomaly, keplerian_position, lunar_position_meeus, lunar_series_args,
         solve_kepler, KeplerianElements,
     },
-    rotation::{earth_rotation_params, rotation_at, tidal_lock_orientation},
+    rotation::{earth_gmst_at, earth_rotation_params, rotation_at, tidal_lock_orientation},
     time::{
         constants::{
             EARTH_ARG_PERIAPSIS_RAD, EARTH_ECCENTRICITY, EARTH_MEAN_ANOMALY_J2000_RAD,
@@ -158,11 +158,10 @@ impl AstronomyModel for RealisticModel {
         let earth_pos = emb_pos - moon_pos_rel * EARTH_MOON_MASS_RATIO;
         let moon_pos  = emb_pos + moon_pos_rel * (1.0 - EARTH_MOON_MASS_RATIO);
 
-        let earth_rot = earth_rotation_params(self.params.earth_obliquity_rad, EARTH_SIDEREAL_DAY_S);
         let earth_state = BodyState {
             id: BodyId::Earth,
             position_m: earth_pos,
-            orientation: rotation_at(&earth_rot, time),
+            orientation: earth_gmst_at(self.params.earth_obliquity_rad, time),
         };
 
         // Orbital pole: perpendicular to the orbital plane, guarantees body-X stays
