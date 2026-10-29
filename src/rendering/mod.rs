@@ -17,7 +17,7 @@ use moon_phase::{
 };
 use orientation::{
     spawn_orb_overlay, sync_orb_mini_camera, sync_orbit_plane_deps, update_orb_overlay_position,
-    BodyLinesVisible, DateLineVisible, EarthEqPlaneVisible, EclipticPlaneVisible,
+    BarycentreVisible, BodyLinesVisible, DateLineVisible, EarthEqPlaneVisible, EclipticPlaneVisible,
     EclipseShadowsVisible, EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible,
     LunarNodesVisible, MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg,
     ObserverVisible, OrientationVisible, OrbitsAutoEnabled,
@@ -25,7 +25,7 @@ use orientation::{
     TerminatorVisible, TropicsLatLinesVisible, UtcMeridianVisible,
 };
 use overlays::{
-    configure_path_overlay_gizmos, configure_surface_view_gizmos, draw_body_paths,
+    configure_path_overlay_gizmos, configure_surface_view_gizmos, draw_barycentre, draw_body_paths,
     draw_earth_eq_plane, draw_equators, draw_geo_grid, draw_horizon, draw_inertial_ref,
     draw_lunar_nodes, draw_moon_orbit_surface, draw_observer, draw_orbit_trails,
     draw_rotation_axes, draw_sun_rays, draw_terminator, draw_tropic_circles, draw_utc_dateline,
@@ -78,6 +78,7 @@ impl Plugin for RenderingPlugin {
             .init_resource::<EclipseShadowsVisible>()
             .init_resource::<MoonPhaseVisible>()
             .init_resource::<MoonPhaseSeeThrough>()
+            .init_resource::<BarycentreVisible>()
             .add_systems(
                 Startup,
                 (
@@ -127,6 +128,7 @@ impl Plugin for RenderingPlugin {
                     update_month_labels,
                     update_cardinal_labels,
                     draw_moon_orbit_surface,
+                    draw_barycentre,
                 ),
             );
     }

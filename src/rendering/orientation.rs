@@ -132,6 +132,11 @@ impl Default for MonthLabelsVisible { fn default() -> Self { Self(false) } }
 pub struct EclipseShadowsVisible(pub bool);
 impl Default for EclipseShadowsVisible { fn default() -> Self { Self(true) } }
 
+/// Earth-Moon Barycentre (EMB) marker — amber crosshair at the centre-of-mass point.
+#[derive(Resource)]
+pub struct BarycentreVisible(pub bool);
+impl Default for BarycentreVisible { fn default() -> Self { Self(false) } }
+
 /// Month index 1..=12 for orbit label entities.
 #[derive(Component, Clone, Copy)]
 pub struct MonthLabel(pub u8);
