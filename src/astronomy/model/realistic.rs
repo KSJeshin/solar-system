@@ -2,7 +2,10 @@ use bevy::math::{DQuat, DVec3};
 
 use crate::astronomy::{
     model::body_state::{AstronomyModel, BodyId, BodyState, SimulationState},
-    orbit::{eccentric_to_true_anomaly, keplerian_position, solve_kepler, KeplerianElements},
+    orbit::{
+        eccentric_to_true_anomaly, keplerian_position, lunar_position_meeus, lunar_series_args,
+        solve_kepler, KeplerianElements,
+    },
     rotation::{earth_rotation_params, rotation_at, tidal_lock_orientation},
     time::{
         constants::{
@@ -122,10 +125,12 @@ impl AstronomyModel for RealisticModel {
         earth_elems.eccentricity = self.params.earth_eccentricity;
         let emb_pos = keplerian_position(&earth_elems, time);
 
-        // ── Moon (geocentric relative vector rho) ─────────────────────────────
+        // ── Moon (geocentric relative vector rho) — Meeus Chapter 47 series ────
+        // moon_elements is still computed for omega_rad / arg_periapsis_rad (used by
+        // SimulationState overlay fields and by the libration block below).
         let mut moon_elements = moon_elements(time);
         moon_elements.inclination_rad = self.params.moon_inclination_rad;
-        let moon_pos_rel = keplerian_position(&moon_elements, time);
+        let moon_pos_rel = lunar_position_meeus(time);
 
         // ── EMB split: r_Earth = r_EMB − μ·ρ,  r_Moon = r_EMB + (1−μ)·ρ ─────
         // Earth's centre weaves ±4671 km in-plane and ±419 km vertically.
@@ -144,12 +149,12 @@ impl AstronomyModel for RealisticModel {
         let mut moon_orientation = tidal_lock_orientation(moon_pos_rel, moon_pole);
 
         if self.params.libration {
-            use std::f64::consts::TAU;
-            let dt          = time.seconds - moon_elements.epoch.seconds;
-            let mean_motion = TAU / moon_elements.period_s;
-            let mean_anom   = moon_elements.mean_anomaly0_rad + mean_motion * dt;
-            let ecc_anom    = solve_kepler(mean_anom, moon_elements.eccentricity);
-            let true_anom   = eccentric_to_true_anomaly(ecc_anom, moon_elements.eccentricity);
+            // Use the Meeus M' (Moon mean anomaly) for consistency with the series position.
+            let deg_to_rad = std::f64::consts::PI / 180.0;
+            let meeus_args = lunar_series_args(time);
+            let mean_anom  = meeus_args.m_prime * deg_to_rad;
+            let ecc_anom   = solve_kepler(mean_anom, moon_elements.eccentricity);
+            let true_anom  = eccentric_to_true_anomaly(ecc_anom, moon_elements.eccentricity);
 
             // Longitude libration (equation of centre, 1st order): ±6.3° peak.
             let delta_lon = 2.0 * moon_elements.eccentricity * mean_anom.sin();
@@ -193,6 +198,10 @@ impl AstronomyModel for RealisticModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::astronomy::{
+        eclipse::{compute_eclipse, EclipseKind},
+        orbit::lunar_series_args,
+    };
     use crate::astronomy::time::constants::{
         AU_M, EARTH_SIDEREAL_YEAR_S, MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY,
         MOON_SEMI_MAJOR_AXIS_M,
@@ -299,8 +308,10 @@ mod tests {
             let moon_facing = state.moon.orientation * DVec3::X;
 
             let dot = toward_earth.dot(moon_facing);
+            // Tolerance 1e-5 (~2 arcsec): Meeus series introduces slightly more
+            // numerical variation in the position direction than the Keplerian path.
             assert!(
-                (dot - 1.0).abs() < 1e-6,
+                (dot - 1.0).abs() < 1e-5,
                 "day={days}: dot={dot} (face not toward Earth)"
             );
         }
@@ -457,5 +468,86 @@ mod tests {
         };
         assert!(found_crossing(6.58),  "No node crossing near t=6.58d (descending)");
         assert!(found_crossing(20.23), "No node crossing near t=20.23d (ascending)");
+    }
+
+    // ── MP-2: B6 — series vs Keplerian longitude difference ──────────────────
+
+    #[test]
+    fn mp2_b6_series_differs_from_keplerian_by_at_least_1_deg() {
+        let m = model();
+        let mut max_diff_deg = 0.0_f64;
+        for i in 0..30 {
+            let t = SimTime::from_days(i as f64 * 365.25 / 29.0);
+            let state = m.evaluate(t);
+            // Series position (already in state.moon)
+            let series_rho = state.moon.position_m - state.emb_position_m;
+            let series_lon = series_rho.y.atan2(series_rho.x).to_degrees();
+
+            // Keplerian position for the same time
+            let mut mel = moon_elements(t);
+            mel.inclination_rad = MOON_INCLINATION_RAD;
+            let kepler_rho = keplerian_position(&mel, t);
+            let kepler_lon = kepler_rho.y.atan2(kepler_rho.x).to_degrees();
+
+            let diff = (series_lon - kepler_lon + 360.0).rem_euclid(360.0);
+            let diff = if diff > 180.0 { 360.0 - diff } else { diff };
+            max_diff_deg = max_diff_deg.max(diff);
+        }
+        assert!(
+            max_diff_deg >= 1.0 && max_diff_deg <= 8.0,
+            "max series-Keplerian longitude difference = {max_diff_deg:.3}° (expected 1°–8°)"
+        );
+    }
+
+    // ── MP-2: C1–C3 — eclipse regression dates ───────────────────────────────
+    // Scan a ±12 day window around each eclipse date in 30-min steps.
+    // At least one step must return the expected eclipse kind.
+
+    fn scan_eclipse(center_day: f64, expected: EclipseKind) -> bool {
+        let m = RealisticModel::new(false);
+        let step = 0.5 / 24.0; // 30 minutes in days
+        let half_window = 12.0; // ±12 days
+        let steps = (2.0 * half_window / step) as usize;
+        (0..steps).any(|i| {
+            let t = SimTime::from_days(center_day - half_window + i as f64 * step);
+            let s = m.evaluate(t);
+            let e = compute_eclipse(s.sun.position_m, s.earth.position_m, s.moon.position_m);
+            e.kind == expected
+        })
+    }
+
+    #[test]
+    fn mp2_c1_lunar_total_eclipse_3_mar_2026() {
+        // d ≈ 9557 from J2000.0 (3 March 2026)
+        assert!(
+            scan_eclipse(9557.0, EclipseKind::LunarTotal),
+            "No LunarTotal eclipse found near 3-Mar-2026 (day 9557)"
+        );
+    }
+
+    #[test]
+    fn mp2_c2_solar_eclipse_12_aug_2026() {
+        // d ≈ 9720 from J2000.0 (12 August 2026) — total or annular
+        let day = 9720.0;
+        let m = RealisticModel::new(false);
+        let step = 0.5 / 24.0;
+        let half_window = 12.0;
+        let steps = (2.0 * half_window / step) as usize;
+        let found = (0..steps).any(|i| {
+            let t = SimTime::from_days(day - half_window + i as f64 * step);
+            let s = m.evaluate(t);
+            let e = compute_eclipse(s.sun.position_m, s.earth.position_m, s.moon.position_m);
+            matches!(e.kind, EclipseKind::SolarTotal | EclipseKind::SolarAnnular)
+        });
+        assert!(found, "No SolarTotal or SolarAnnular eclipse found near 12-Aug-2026 (day 9720)");
+    }
+
+    #[test]
+    fn mp2_c3_solar_total_eclipse_2_aug_2027() {
+        // d ≈ 10075 from J2000.0 (2 August 2027)
+        assert!(
+            scan_eclipse(10075.0, EclipseKind::SolarTotal),
+            "No SolarTotal eclipse found near 2-Aug-2027 (day 10075)"
+        );
     }
 }
