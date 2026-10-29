@@ -7,12 +7,12 @@ use crate::astronomy::{
     time::{
         constants::{
             EARTH_ARG_PERIAPSIS_RAD, EARTH_ECCENTRICITY, EARTH_MEAN_ANOMALY_J2000_RAD,
-            EARTH_OBLIQUITY_RAD, EARTH_SEMI_MAJOR_AXIS_M, EARTH_SIDEREAL_DAY_S,
-            EARTH_SIDEREAL_YEAR_S, MOON_ANOMALISTIC_PERIOD_S, MOON_ARG_PERIAPSIS_RAD,
-            MOON_ASCENDING_NODE_J2000_RAD, MOON_ECCENTRICITY, MOON_INCLINATION_RAD,
-            MOON_MEAN_ANOMALY_J2000_RAD, MOON_NODE_REGRESSION_RATE_DEG_PER_DAY,
-            MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY, MOON_SEMI_MAJOR_AXIS_M, SECONDS_PER_DAY,
-            SUN_OBLIQUITY_RAD, SUN_SIDEREAL_ROTATION_S,
+            EARTH_MOON_MASS_RATIO, EARTH_OBLIQUITY_RAD, EARTH_SEMI_MAJOR_AXIS_M,
+            EARTH_SIDEREAL_DAY_S, EARTH_SIDEREAL_YEAR_S, MOON_ANOMALISTIC_PERIOD_S,
+            MOON_ARG_PERIAPSIS_RAD, MOON_ASCENDING_NODE_J2000_RAD, MOON_ECCENTRICITY,
+            MOON_INCLINATION_RAD, MOON_MEAN_ANOMALY_J2000_RAD,
+            MOON_NODE_REGRESSION_RATE_DEG_PER_DAY, MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY,
+            MOON_SEMI_MAJOR_AXIS_M, SECONDS_PER_DAY, SUN_OBLIQUITY_RAD, SUN_SIDEREAL_ROTATION_S,
         },
         SimTime,
     },
@@ -115,22 +115,30 @@ impl AstronomyModel for RealisticModel {
             orientation: rotation_at(&sun_rot, time),
         };
 
-        // ── Earth ─────────────────────────────────────────────────────────────
+        // ── Earth-Moon Barycentre (EMB) ───────────────────────────────────────
+        // keplerian_position for Earth (i = 0) yields the EMB heliocentric position,
+        // which lies exactly in the ecliptic plane (z = 0) at all times.
         let mut earth_elems = earth_elements();
         earth_elems.eccentricity = self.params.earth_eccentricity;
-        let earth_pos = keplerian_position(&earth_elems, time);
+        let emb_pos = keplerian_position(&earth_elems, time);
+
+        // ── Moon (geocentric relative vector rho) ─────────────────────────────
+        let mut moon_elements = moon_elements(time);
+        moon_elements.inclination_rad = self.params.moon_inclination_rad;
+        let moon_pos_rel = keplerian_position(&moon_elements, time);
+
+        // ── EMB split: r_Earth = r_EMB − μ·ρ,  r_Moon = r_EMB + (1−μ)·ρ ─────
+        // Earth's centre weaves ±4671 km in-plane and ±419 km vertically.
+        // Moon's centre weaves on the opposite side: ±379 729 km / ±34 053 km.
+        let earth_pos = emb_pos - moon_pos_rel * EARTH_MOON_MASS_RATIO;
+        let moon_pos  = emb_pos + moon_pos_rel * (1.0 - EARTH_MOON_MASS_RATIO);
+
         let earth_rot = earth_rotation_params(self.params.earth_obliquity_rad, EARTH_SIDEREAL_DAY_S);
         let earth_state = BodyState {
             id: BodyId::Earth,
             position_m: earth_pos,
             orientation: rotation_at(&earth_rot, time),
         };
-
-        // ── Moon ──────────────────────────────────────────────────────────────
-        let mut moon_elements = moon_elements(time);
-        moon_elements.inclination_rad = self.params.moon_inclination_rad;
-        let moon_pos_rel = keplerian_position(&moon_elements, time);
-        let moon_pos = earth_pos + moon_pos_rel;
 
         let moon_pole = orbital_pole_from_elements(&moon_elements);
         let mut moon_orientation = tidal_lock_orientation(moon_pos_rel, moon_pole);
@@ -177,6 +185,7 @@ impl AstronomyModel for RealisticModel {
             moon: moon_state,
             moon_omega_rad: moon_elements.omega_rad,
             moon_arg_periapsis_rad: moon_elements.arg_periapsis_rad,
+            emb_position_m: emb_pos,
         }
     }
 }
@@ -203,9 +212,9 @@ mod tests {
     }
 
     #[test]
-    fn earth_orbit_radius_within_ellipse_bounds() {
+    fn emb_orbit_radius_within_ellipse_bounds() {
         let m = model();
-        // Semi-major axis a, eccentricity e → periapsis a(1−e), apoapsis a(1+e).
+        // EMB follows the Keplerian ellipse exactly; Earth's centre wobbles ±4671 km around it.
         let a = EARTH_SEMI_MAJOR_AXIS_M;
         let e = EARTH_ECCENTRICITY;
         let r_min = a * (1.0 - e);
@@ -213,22 +222,22 @@ mod tests {
 
         for days in [0.0_f64, 91.0, 182.0, 273.0] {
             let state = m.evaluate(SimTime::from_days(days));
-            let r = state.earth.position_m.length();
+            let r = state.emb_position_m.length();
             assert!(
                 r >= r_min * (1.0 - 1e-9) && r <= r_max * (1.0 + 1e-9),
-                "day {days}: r = {r:.3e}, expected [{r_min:.3e}, {r_max:.3e}]"
+                "day {days}: EMB r = {r:.3e}, expected [{r_min:.3e}, {r_max:.3e}]"
             );
         }
     }
 
     #[test]
-    fn earth_full_period_returns_to_start() {
+    fn emb_full_period_returns_to_start() {
         let m = model();
-        let p0 = m.evaluate(SimTime::EPOCH).earth.position_m;
-        let p1 = m.evaluate(SimTime::from_seconds(EARTH_SIDEREAL_YEAR_S)).earth.position_m;
+        let p0 = m.evaluate(SimTime::EPOCH).emb_position_m;
+        let p1 = m.evaluate(SimTime::from_seconds(EARTH_SIDEREAL_YEAR_S)).emb_position_m;
         let dist = (p1 - p0).length();
         let tol = AU_M * 1e-10;
-        assert!(dist < tol, "Full-year Earth displacement = {dist:.3e} m");
+        assert!(dist < tol, "Full-year EMB displacement = {dist:.3e} m");
     }
 
     #[test]
@@ -295,5 +304,158 @@ mod tests {
                 "day={days}: dot={dot} (face not toward Earth)"
             );
         }
+    }
+
+    // ── MP-1: EMB split validation (A1–A10) ──────────────────────────────────
+
+    fn sample_times_one_month() -> Vec<SimTime> {
+        (0..15).map(|i| SimTime::from_days(i as f64 * 2.0)).collect()
+    }
+
+    #[test]
+    fn mp1_a1_earth_emb_distance_ratio_equals_mu() {
+        let m = model();
+        for t in sample_times_one_month() {
+            let s = m.evaluate(t);
+            let earth_to_emb = (s.emb_position_m - s.earth.position_m).length();
+            let earth_to_moon = (s.moon.position_m - s.earth.position_m).length();
+            let ratio = earth_to_emb / earth_to_moon;
+            assert!(
+                (ratio - EARTH_MOON_MASS_RATIO).abs() < 1e-6,
+                "t={:.1}d: |Earth→EMB|/|Earth→Moon| = {ratio:.8}, expected {EARTH_MOON_MASS_RATIO:.8}",
+                t.seconds / 86400.0
+            );
+        }
+    }
+
+    #[test]
+    fn mp1_a2_moon_emb_distance_ratio_equals_one_minus_mu() {
+        let m = model();
+        let expected = 1.0 - EARTH_MOON_MASS_RATIO;
+        for t in sample_times_one_month() {
+            let s = m.evaluate(t);
+            let moon_to_emb = (s.emb_position_m - s.moon.position_m).length();
+            let earth_to_moon = (s.moon.position_m - s.earth.position_m).length();
+            let ratio = moon_to_emb / earth_to_moon;
+            assert!(
+                (ratio - expected).abs() < 1e-6,
+                "t={:.1}d: |Moon→EMB|/|Earth→Moon| = {ratio:.8}, expected {expected:.8}",
+                t.seconds / 86400.0
+            );
+        }
+    }
+
+    #[test]
+    fn mp1_a3_earth_emb_moon_are_collinear() {
+        let m = model();
+        for t in sample_times_one_month() {
+            let s = m.evaluate(t);
+            let rho = s.moon.position_m - s.earth.position_m;
+            let to_emb = s.emb_position_m - s.earth.position_m;
+            let dot = rho.normalize().dot(to_emb.normalize());
+            assert!(
+                dot > 0.999_999_9,
+                "t={:.1}d: Earth/EMB/Moon collinearity dot = {dot:.9}",
+                t.seconds / 86400.0
+            );
+        }
+    }
+
+    #[test]
+    fn mp1_a4_emb_stays_in_ecliptic_plane() {
+        let m = model();
+        for t in sample_times_one_month() {
+            let s = m.evaluate(t);
+            assert!(
+                s.emb_position_m.z.abs() < 1.0,
+                "t={:.1}d: EMB z = {:.3e} m (should be 0)",
+                t.seconds / 86400.0,
+                s.emb_position_m.z
+            );
+        }
+    }
+
+    #[test]
+    fn mp1_a5_earth_and_moon_z_are_opposite_sign() {
+        let m = model();
+        // At node crossings both z values pass through ~zero simultaneously, so we
+        // sample away from nodes (days 3–24 in steps of 3, avoiding day 0 and ~13.66d).
+        for days in [3.0_f64, 6.0, 9.0, 16.0, 19.0, 22.0] {
+            let s = m.evaluate(SimTime::from_days(days));
+            let ez = s.earth.position_m.z;
+            let mz = s.moon.position_m.z;
+            // Skip if both are near zero (node crossing)
+            if ez.abs() < 1e6 && mz.abs() < 1e6 {
+                continue;
+            }
+            assert!(
+                ez * mz < 0.0,
+                "day={days}: earth_z={ez:.3e}, moon_z={mz:.3e} — expected opposite signs"
+            );
+        }
+    }
+
+    #[test]
+    fn mp1_a6_earth_z_amplitude_in_expected_range() {
+        let m = model();
+        let max_z: f64 = sample_times_one_month()
+            .iter()
+            .map(|&t| m.evaluate(t).earth.position_m.z.abs())
+            .fold(0.0_f64, f64::max);
+        // Expected: ~419 km; allow 350–500 km
+        assert!(
+            max_z >= 350_000.0 && max_z <= 500_000.0,
+            "Earth z-amplitude = {:.1} km (expected 350–500 km)", max_z / 1000.0
+        );
+    }
+
+    #[test]
+    fn mp1_a7_moon_z_amplitude_in_expected_range() {
+        let m = model();
+        let max_z: f64 = sample_times_one_month()
+            .iter()
+            .map(|&t| m.evaluate(t).moon.position_m.z.abs())
+            .fold(0.0_f64, f64::max);
+        // Expected: ~34 053 km; allow 30 000–38 000 km
+        assert!(
+            max_z >= 30_000_000.0 && max_z <= 38_000_000.0,
+            "Moon z-amplitude = {:.1} km (expected 30 000–38 000 km)", max_z / 1000.0
+        );
+    }
+
+    #[test]
+    fn mp1_a8_emb_keplerian_bounds_satisfied() {
+        let m = model();
+        let a = EARTH_SEMI_MAJOR_AXIS_M;
+        let e = EARTH_ECCENTRICITY;
+        let r_min = a * (1.0 - e);
+        let r_max = a * (1.0 + e);
+        for t in sample_times_one_month() {
+            let r = m.evaluate(t).emb_position_m.length();
+            assert!(
+                r >= r_min * (1.0 - 1e-9) && r <= r_max * (1.0 + 1e-9),
+                "t={:.1}d: EMB r={r:.3e}, bounds [{r_min:.3e}, {r_max:.3e}]",
+                t.seconds / 86400.0
+            );
+        }
+    }
+
+    #[test]
+    fn mp1_a10_node_crossing_both_z_near_zero() {
+        // F₀ = L'₀ - Ω₀ = 218.316° - 125.044° = 93.272° at J2000.0.
+        // Descending node (F=180°): advance 86.728° → t ≈ 6.58 d.
+        // Ascending node (F=360°): advance 266.728° → t ≈ 20.23 d.
+        // Sample 40 points in ±2 d windows around each expected crossing.
+        let m = model();
+        let found_crossing = |center_days: f64| -> bool {
+            (0..40)
+                .map(|i| center_days - 2.0 + i as f64 * 0.1)
+                .any(|d| {
+                    let s = m.evaluate(SimTime::from_days(d));
+                    s.earth.position_m.z.abs() < 50_000.0
+                })
+        };
+        assert!(found_crossing(6.58),  "No node crossing near t=6.58d (descending)");
+        assert!(found_crossing(20.23), "No node crossing near t=20.23d (ascending)");
     }
 }

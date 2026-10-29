@@ -110,6 +110,12 @@ pub const MOON_PERIGEE_PRECESSION_RATE_DEG_PER_DAY: f64 = 0.164_357_890;
 /// Used for eclipse gamma calculations (NASA convention: gamma in Earth equatorial radii).
 pub const EARTH_EQUATORIAL_RADIUS_M: f64 = 6_378_137.0;
 
+/// Earth-Moon mass ratio: mu = Moon_mass / (Earth_mass + Moon_mass).
+/// mu = 7.342e22 / (5.9722e24 + 7.342e22) = 0.0121506 — IAU WGCCRE 2015.
+/// Used for the EMB split: r_Earth = r_EMB - mu*rho, r_Moon = r_EMB + (1-mu)*rho.
+/// EMB offset from Earth's centre = mu * 384400 km ≈ 4671 km.
+pub const EARTH_MOON_MASS_RATIO: f64 = 0.012_150_6;
+
 /// TT − UTC in seconds for dates from 2017-01-01 onwards.
 /// TT − TAI = 32.184 s (exact, IAU 1991 Resolution B1).
 /// TAI − UTC = 37 s (since 2017-01-01; CGPM 2022 plans no new leap seconds before 2035).

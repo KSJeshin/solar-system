@@ -34,6 +34,11 @@ pub struct SimulationState {
     /// Moon argument of perigee ω(t) in radians (ecliptic J2000 frame).
     /// Precesses ~8.85-year cycle; time-varying in Realistic model.
     pub moon_arg_periapsis_rad: f64,
+    /// Earth-Moon Barycentre (EMB) position in the ecliptic J2000.0 frame, metres.
+    /// Lies in the ecliptic plane (z = 0) at all times — it follows the smooth
+    /// Keplerian ellipse that "Earth's orbit" describes.  Earth's geometric centre
+    /// and the Moon's centre are offset from this point by mu*rho and (1-mu)*rho.
+    pub emb_position_m: DVec3,
 }
 
 impl SimulationState {

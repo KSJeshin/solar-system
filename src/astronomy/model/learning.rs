@@ -6,10 +6,11 @@ use crate::astronomy::{
     rotation::{earth_rotation_params, rotation_at, tidal_lock_orientation},
     time::{
         constants::{
-            EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_OBLIQUITY_RAD, EARTH_SEMI_MAJOR_AXIS_M,
-            EARTH_SIDEREAL_DAY_S, EARTH_SIDEREAL_YEAR_S, MOON_ARG_PERIAPSIS_RAD,
-            MOON_ASCENDING_NODE_J2000_RAD, MOON_INCLINATION_RAD, MOON_MEAN_LONGITUDE_J2000_RAD,
-            MOON_SEMI_MAJOR_AXIS_M, MOON_SIDEREAL_PERIOD_S, SUN_OBLIQUITY_RAD, SUN_SIDEREAL_ROTATION_S,
+            EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_MOON_MASS_RATIO, EARTH_OBLIQUITY_RAD,
+            EARTH_SEMI_MAJOR_AXIS_M, EARTH_SIDEREAL_DAY_S, EARTH_SIDEREAL_YEAR_S,
+            MOON_ARG_PERIAPSIS_RAD, MOON_ASCENDING_NODE_J2000_RAD, MOON_INCLINATION_RAD,
+            MOON_MEAN_LONGITUDE_J2000_RAD, MOON_SEMI_MAJOR_AXIS_M, MOON_SIDEREAL_PERIOD_S,
+            SUN_OBLIQUITY_RAD, SUN_SIDEREAL_ROTATION_S,
         },
         SimTime,
     },
@@ -88,18 +89,23 @@ impl AstronomyModel for LearningModel {
             orientation: rotation_at(&sun_rot, time),
         };
 
-        // ── Earth ─────────────────────────────────────────────────────────────
-        let earth_pos = circular_position(&self.earth_orbit, time);
+        // ── Earth-Moon Barycentre (EMB) ───────────────────────────────────────
+        // circular_position for Earth orbit (i=0) yields the EMB heliocentric position.
+        let emb_pos = circular_position(&self.earth_orbit, time);
+
+        // ── Moon (geocentric relative vector rho) ─────────────────────────────
+        let moon_pos_rel = circular_position(&self.moon_orbit, time);
+
+        // ── EMB split: r_Earth = r_EMB − μ·ρ,  r_Moon = r_EMB + (1−μ)·ρ ─────
+        let earth_pos = emb_pos - moon_pos_rel * EARTH_MOON_MASS_RATIO;
+        let moon_pos  = emb_pos + moon_pos_rel * (1.0 - EARTH_MOON_MASS_RATIO);
+
         let earth_rot = earth_rotation_params(self.params.earth_obliquity_rad, EARTH_SIDEREAL_DAY_S);
         let earth_state = BodyState {
             id: BodyId::Earth,
             position_m: earth_pos,
             orientation: rotation_at(&earth_rot, time),
         };
-
-        // ── Moon ──────────────────────────────────────────────────────────────
-        let moon_pos_rel = circular_position(&self.moon_orbit, time);
-        let moon_pos = earth_pos + moon_pos_rel;
 
         // Moon's pole: perpendicular to its orbital plane.
         // Orbital plane normal = R_z(Ω) * R_x(i) * Z_orbital_plane
@@ -135,6 +141,7 @@ impl AstronomyModel for LearningModel {
             moon: moon_state,
             moon_omega_rad: self.moon_orbit.omega_rad,
             moon_arg_periapsis_rad: MOON_ARG_PERIAPSIS_RAD,
+            emb_position_m: emb_pos,
         }
     }
 }
@@ -158,15 +165,32 @@ mod tests {
     }
 
     #[test]
-    fn earth_orbits_sun_at_correct_radius() {
+    fn emb_orbits_sun_at_correct_radius() {
+        // The EMB (not Earth's geometric centre) follows the circular orbit exactly.
         let m = model();
         let tol = EARTH_SEMI_MAJOR_AXIS_M * 1e-10;
         for days in [0.0, 91.0, 182.0, 273.0] {
             let state = m.evaluate(SimTime::from_days(days));
-            let r = state.earth.position_m.length();
+            let r = state.emb_position_m.length();
             assert!(
                 (r - EARTH_SEMI_MAJOR_AXIS_M).abs() < tol,
-                "day {days}: r = {r}, expected {EARTH_SEMI_MAJOR_AXIS_M}"
+                "day {days}: EMB r = {r}, expected {EARTH_SEMI_MAJOR_AXIS_M}"
+            );
+        }
+    }
+
+    #[test]
+    fn mp1_a9_learning_model_emb_split_parity() {
+        // Learning model must satisfy the same mass-ratio split as the Realistic model.
+        let m = model();
+        for days in [0.0_f64, 7.0, 14.0, 21.0] {
+            let s = m.evaluate(SimTime::from_days(days));
+            let earth_to_emb  = (s.emb_position_m - s.earth.position_m).length();
+            let earth_to_moon = (s.moon.position_m - s.earth.position_m).length();
+            let ratio = earth_to_emb / earth_to_moon;
+            assert!(
+                (ratio - EARTH_MOON_MASS_RATIO).abs() < 1e-6,
+                "day {days}: Learning EMB ratio = {ratio:.8}, expected {EARTH_MOON_MASS_RATIO:.8}"
             );
         }
     }
