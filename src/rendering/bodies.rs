@@ -41,6 +41,9 @@ pub struct BodyMarker(pub BodyId);
 #[derive(Component)]
 pub struct LabelMarker(pub BodyId);
 
+#[derive(Component)]
+pub struct EmbLabel;
+
 pub fn spawn_bodies(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -132,6 +135,18 @@ pub fn spawn_labels(mut commands: Commands) {
             LabelMarker(id),
         ));
     }
+    commands.spawn((
+        Text::new("EMB"),
+        TextFont { font_size: 13.0, ..default() },
+        TextColor(Color::srgba(1.0, 0.75, 0.10, 0.85)),
+        Node {
+            position_type: PositionType::Absolute,
+            ..default()
+        },
+        ZIndex(100),
+        Visibility::Hidden,
+        EmbLabel,
+    ));
 }
 
 pub fn sync_body_transforms(
@@ -251,6 +266,7 @@ pub fn sync_earth_texture(
         mat.base_color_texture = Some(earth_textures.handles[(month - 1) as usize].clone());
     }
 }
+
 
 fn sim_time_to_month(jd: f64) -> u8 {
     let jd = jd.floor() as i64;

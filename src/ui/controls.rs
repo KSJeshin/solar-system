@@ -9,7 +9,8 @@ use crate::rendering::orientation::EclipseShadowsVisible;
 use crate::observer::ObserverAltAz;
 use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
 use crate::rendering::orientation::{
-    BarycentreVisible, BodyLinesVisible, DateLineVisible, EarthEqPlaneVisible, EclipticPlaneVisible,
+    BarycentreVisible, BodyLinesVisible, DateLineVisible,
+    EarthEqPlaneVisible, EclipticPlaneVisible,
     EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible,
     MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg, ObserverVisible,
     OrientationVisible, OrbitsVisible, RightPanelPx, RotationAxesVisible, SunPathVisible,
@@ -434,7 +435,7 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                                 spawn_toggle_row(c, "Eq.Plane",   ToggleKind::EarthEqPlane,  false, "Show / hide Earth equatorial plane");
                                 spawn_toggle_row(c, "Inert.Ref",  ToggleKind::InertialRef,   false, "Show / hide inertial reference direction (vernal equinox - L-02)");
                                 spawn_toggle_row(c, "LunNodes",   ToggleKind::LunarNodes,    false, "Show / hide lunar ascending/descending node line");
-                                spawn_toggle_row(c, "Barycentre", ToggleKind::Barycentre,    false, "Show / hide Earth-Moon barycentre (EMB) marker");
+                                spawn_toggle_row(c, "Barycentre", ToggleKind::Barycentre,    false, "Show / hide Earth-Moon barycentre (EMB) marker + Earth/Moon trailing paths");
                                 spawn_toggle_row(c, "Months",     ToggleKind::MonthLabels,   false, "Show / hide month labels around Earth's orbit (L-03)");
                                 spawn_toggle_row(c, "Orbits",     ToggleKind::Orbits,        false, "Show / hide orbital path rings");
 
@@ -1084,6 +1085,7 @@ fn spawn_camera_follow_row(parent: &mut ChildBuilder) {
                 ("Sun",   CameraFollowTarget::Sun,   "Orbit centred on the Sun (default)"),
                 ("Earth", CameraFollowTarget::Earth, "Orbit centred on Earth"),
                 ("Moon",  CameraFollowTarget::Moon,  "Orbit centred on the Moon"),
+                ("EMB",   CameraFollowTarget::Emb,   "Orbit centred on the Earth-Moon Barycentre"),
                 ("Free",  CameraFollowTarget::Free,  "Free pan - camera target stays where you left it"),
             ] {
                 let active = target == CameraFollowTarget::Free;
@@ -1935,6 +1937,7 @@ pub fn update_toggle_buttons(
         *text = Text::new(if on { "ON" } else { "OFF" });
     }
 }
+
 
 pub fn body_size_slider_interaction(
     windows: Query<&Window, With<PrimaryWindow>>,

@@ -1,24 +1,27 @@
+use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
+use bevy::ecs::system::SystemParam;
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore};
 use bevy::prelude::*;
 use bevy::render::view::RenderLayers;
 use bevy::window::PrimaryWindow;
 use crate::astronomy::coordinates::{altitude_azimuth, observer_local_frame};
 use crate::astronomy::model::body_state::BodyId;
-use crate::camera::controller::{MainCamera, SurfaceWindowActive};
+use crate::camera::controller::{CameraFollowTarget, MainCamera, SurfaceWindowActive};
 use crate::astronomy::time::constants::{
     EARTH_MEAN_LONGITUDE_J2000_RAD, EARTH_SEMI_MAJOR_AXIS_M, EARTH_SIDEREAL_YEAR_S,
     EARTH_ARG_PERIAPSIS_RAD,
-    MOON_SEMI_MAJOR_AXIS_M, MOON_ECCENTRICITY,
 };
 use crate::astronomy::time::SimTime;
 use bevy::math::DVec3;
 use crate::simulation::SimModelKind;
 use crate::simulation::state::{ActiveModel, CurrentSimState};
-use super::bodies::BodyMarker;
+use super::bodies::{BodyMarker, EmbLabel, LabelsVisible};
+use super::moon_phase::MoonPhaseVisible;
 use super::scale::ScaleConfig;
 use super::orientation::{
-    BarycentreVisible, BodyLinesVisible, DateLineVisible, EarthEqPlaneVisible, EclipticPlaneVisible,
+    BarycentreVisible, BodyLinesVisible, DateLineVisible,
+    EarthEqPlaneVisible, EclipticPlaneVisible,
     EclipseShadowsVisible, EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible,
     LunarNodesVisible, MonthLabel, MonthLabelsVisible, MoonPathVisible, OrbitsVisible,
     RotationAxesVisible, SunPathVisible, SunRaysVisible, ObserverVisible, ObserverLatDeg,
@@ -70,23 +73,32 @@ pub fn draw_orbit_trails(
     let realistic = *model_kind == SimModelKind::Realistic;
 
     // ── Earth orbit ───────────────────────────────────────────────────────────
+    // Flatten emb_pos and earth_pos to Y=0 before computing the orbit focus.
+    // emb_pos.y ≈ 0.001 Bevy because ecliptic_offset_to_bevy applies moon_distance_factor
+    // to ecliptic Z → Bevy Y (Moon 5.145° inclination × factor=40). Using emb_pos directly
+    // lifts the ring above the ecliptic (the vertical gap). Flattening keeps the ring in
+    // the ecliptic plane while preserving the in-ecliptic Earth-EMB offset so the edge
+    // passes through emb_flat (not through Earth), valid for any followed body.
+    let w            = EARTH_ARG_PERIAPSIS_RAD as f32;
+    let e            = overrides.eccentricity as f32;
+    let peri_dir     = Vec3::new( w.cos(), 0.0, -w.sin());
+    let minor_dir    = Vec3::new(-w.sin(), 0.0, -w.cos());
+    let emb_flat     = Vec3::new(emb_pos.x, 0.0, emb_pos.z);
+    let earth_flat   = Vec3::new(earth_pos.x, 0.0, earth_pos.z);
+    let orbit_focus  = emb_flat + (sun_pos - earth_flat);
+    let emb_r        = (earth_flat - sun_pos).length();
+    // Polar form: r = a(1−e²)/(1+e·cosθ) → a = r·(1+e·cosθ)/(1−e²)
+    let cos_theta    = (earth_flat - sun_pos).normalize_or_zero().dot(peri_dir);
+    let a            = emb_r * (1.0 + e * cos_theta) / (1.0 - e * e).max(1e-6);
     if realistic {
-        // Keplerian ellipse centred on the EMB's orbit (focus at Sun).
-        let w = EARTH_ARG_PERIAPSIS_RAD as f32;
-        let a = (EARTH_SEMI_MAJOR_AXIS_M * scale.display_per_m) as f32;
-        let e = overrides.eccentricity as f32;
-        let peri_dir  = Vec3::new( w.cos(), 0.0, -w.sin());
-        let minor_dir = Vec3::new(-w.sin(), 0.0, -w.cos());
-        draw_ellipse_orbit(&mut gizmos, sun_pos, peri_dir, minor_dir, a, e, segs.orbit_major,
+        draw_ellipse_orbit(&mut gizmos, orbit_focus, peri_dir, minor_dir, a, e, segs.orbit_major,
             Color::srgba(0.30, 0.48, 0.82, 0.30));
-        draw_ellipse_arrow(&mut gizmos, sun_pos, peri_dir, minor_dir, a, e, PI * 0.75,
+        draw_ellipse_arrow(&mut gizmos, orbit_focus, peri_dir, minor_dir, a, e, PI * 0.75,
             Color::srgba(0.40, 0.58, 0.92, 0.70));
     } else {
-        let earth_r      = (state.emb_position_m - state.sun.position_m).length();
-        let earth_r_disp = (earth_r * scale.display_per_m) as f32;
-        draw_ring(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp, segs.orbit_major,
+        draw_ring(&mut gizmos, orbit_focus, Vec3::Y, emb_r, segs.orbit_major,
             Color::srgba(0.30, 0.48, 0.82, 0.30));
-        draw_orbit_arrow(&mut gizmos, sun_pos, Vec3::Y, earth_r_disp,
+        draw_orbit_arrow(&mut gizmos, orbit_focus, Vec3::Y, emb_r,
             PI * 0.75, Color::srgba(0.40, 0.58, 0.92, 0.70));
     }
 
@@ -359,30 +371,38 @@ pub fn update_ecliptic_plane_mesh(
     let Ok((mut tf, mut vis)) = query.get_single_mut() else { return };
     if !visible.0 { *vis = Visibility::Hidden; return; }
 
-    let sun_pos = scale.ecliptic_to_bevy(sim_state.0.sun.position_m);
+    let sun_pos    = scale.ecliptic_to_bevy(sim_state.0.sun.position_m);
+    let earth_pos  = scale.ecliptic_to_bevy(sim_state.0.earth.position_m);
+    let emb_offset = sim_state.0.emb_position_m - sim_state.0.earth.position_m;
+    let emb_pos    = earth_pos + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
+
+    // Flatten to Y=0 (matches draw_orbit_trails): eliminates the vertical lift from
+    // Moon inclination exaggeration while keeping the in-ecliptic Earth-EMB offset.
+    let w            = EARTH_ARG_PERIAPSIS_RAD as f32;
+    let e            = overrides.eccentricity as f32;
+    let peri_dir     = Vec3::new( w.cos(), 0.0, -w.sin());
+    let min_dir      = Vec3::new(-w.sin(), 0.0, -w.cos());
+    let emb_flat     = Vec3::new(emb_pos.x, 0.0, emb_pos.z);
+    let earth_flat   = Vec3::new(earth_pos.x, 0.0, earth_pos.z);
+    let orbit_focus  = emb_flat + (sun_pos - earth_flat);
+    let emb_r        = (earth_flat - sun_pos).length();
+    let cos_theta    = (earth_flat - sun_pos).normalize_or_zero().dot(peri_dir);
+    let a            = emb_r * (1.0 + e * cos_theta) / (1.0 - e * e).max(1e-6);
 
     if *model_kind == SimModelKind::Realistic {
         // Keplerian ellipse: semi-major a, semi-minor b, centred at the ellipse centre.
-        // Col order (peri_dir, min_dir, Vec3::Y) maps local X→peri, Y→minor, Z→up.
-        let w        = EARTH_ARG_PERIAPSIS_RAD as f32;
-        let a        = (EARTH_SEMI_MAJOR_AXIS_M * scale.display_per_m) as f32;
-        let e        = overrides.eccentricity as f32;
-        let b        = a * (1.0 - e * e).sqrt();
-        let peri_dir = Vec3::new( w.cos(), 0.0, -w.sin());
-        let min_dir  = Vec3::new(-w.sin(), 0.0, -w.cos());
+        let b = a * (1.0 - e * e).sqrt();
         *tf = Transform {
-            translation: sun_pos - peri_dir * (a * e),
+            translation: orbit_focus - peri_dir * (a * e),
             rotation: Quat::from_mat3(&Mat3::from_cols(peri_dir, min_dir, Vec3::Y)),
             scale: Vec3::new(a, b, 1.0),
         };
     } else {
-        // Circle centred at Sun in the ecliptic (Bevy XZ) plane.
-        // Local X → Bevy +X, local Y → Bevy -Z (ecliptic +Y), local Z → Bevy +Y.
-        let r = (EARTH_SEMI_MAJOR_AXIS_M * scale.display_per_m) as f32;
+        // Circle centred at orbit_focus; edge passes through emb_flat (ecliptic projection of EMB).
         *tf = Transform {
-            translation: sun_pos,
+            translation: orbit_focus,
             rotation: Quat::from_mat3(&Mat3::from_cols(Vec3::X, Vec3::NEG_Z, Vec3::Y)),
-            scale: Vec3::new(r, r, 1.0),
+            scale: Vec3::new(emb_r, emb_r, 1.0),
         };
     }
     *vis = Visibility::Visible;
@@ -1411,14 +1431,14 @@ pub fn draw_moon_orbit_surface(
 }
 
 /// Amber crosshair at the Earth-Moon Barycentre (EMB) position.
-/// The EMB sits ~4,671 km from Earth's centre — nearly coincident at astronomical
-/// scale but separates visibly when moon_distance_factor exaggerates the system.
+/// Also draws Earth and Moon trailing paths (28-day buffer) to show helical weaving.
 pub fn draw_barycentre(
     mut gizmos: Gizmos,
     visible: Res<BarycentreVisible>,
     sim_state: Res<CurrentSimState>,
     scale: Res<ScaleConfig>,
     bodies: Query<(&BodyMarker, &Transform)>,
+    trail: Res<BarycentreTrailData>,
 ) {
     if !visible.0 { return; }
     let state      = &sim_state.0;
@@ -1426,7 +1446,6 @@ pub fn draw_barycentre(
     let emb_offset = state.emb_position_m - state.earth.position_m;
     let emb_pos    = earth_pos + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
 
-    // Arm length: 1/4 of Earth's display radius, so the marker scales with zoom.
     let earth_r = bodies
         .iter()
         .find(|(m, _)| m.0 == BodyId::Earth)
@@ -1438,6 +1457,229 @@ pub fn draw_barycentre(
     gizmos.line(emb_pos - Vec3::X * arm, emb_pos + Vec3::X * arm, amber);
     gizmos.line(emb_pos - Vec3::Y * arm, emb_pos + Vec3::Y * arm, amber);
     gizmos.line(emb_pos - Vec3::Z * arm, emb_pos + Vec3::Z * arm, amber);
-    draw_ring(&mut gizmos, emb_pos, Vec3::Y,    arm * 0.35, 24, amber);
-    draw_ring(&mut gizmos, emb_pos, Vec3::X,    arm * 0.35, 24, Color::srgba(1.00, 0.72, 0.10, 0.45));
+    draw_ring(&mut gizmos, emb_pos, Vec3::Y, arm * 0.35, 24, amber);
+    draw_ring(&mut gizmos, emb_pos, Vec3::X, arm * 0.35, 24, Color::srgba(1.00, 0.72, 0.10, 0.45));
+
+    // Draw Earth and Moon trailing paths to show the helical weaving around the Sun.
+    let earth_trail_c = Color::srgba(0.35, 0.65, 1.00, 0.55);
+    let moon_trail_c  = Color::srgba(0.80, 0.80, 0.90, 0.40);
+    let pts: Vec<_> = trail.pts.iter().collect();
+    for w in pts.windows(2) {
+        gizmos.line(w[0].earth, w[1].earth, earth_trail_c);
+        gizmos.line(w[0].moon,  w[1].moon,  moon_trail_c);
+    }
 }
+
+/// Positions the "EMB" text label at the barycentre screen position.
+/// Shown whenever the camera is following the EMB, regardless of overlay toggles.
+pub fn update_emb_label(
+    camera_q: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+    follow: Res<crate::camera::controller::CameraFollowTarget>,
+    mut labels: Query<(&mut Node, &mut Visibility), With<EmbLabel>>,
+) {
+    let Ok((mut node, mut vis)) = labels.get_single_mut() else { return; };
+    if *follow != crate::camera::controller::CameraFollowTarget::Emb {
+        *vis = Visibility::Hidden;
+        return;
+    }
+    let Ok((camera, camera_gt)) = camera_q.get_single() else {
+        *vis = Visibility::Hidden;
+        return;
+    };
+    let state      = &sim_state.0;
+    let earth_pos  = scale.ecliptic_to_bevy(state.earth.position_m);
+    let emb_offset = state.emb_position_m - state.earth.position_m;
+    let emb_pos    = earth_pos + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
+    match camera.world_to_viewport(camera_gt, emb_pos) {
+        Ok(vp) => {
+            node.left = Val::Px(vp.x + 8.0);
+            node.top  = Val::Px(vp.y - 20.0);
+            *vis = Visibility::Visible;
+        }
+        Err(_) => { *vis = Visibility::Hidden; }
+    }
+}
+
+const BARY_TRAIL_SAMPLE_S: f64 = 0.5 * 86_400.0;
+const BARY_TRAIL_MAX: usize = 56; // 28 days at 0.5-day sampling
+
+struct BaryTrailPt { earth: Vec3, moon: Vec3 }
+
+#[derive(Resource, Default)]
+pub struct BarycentreTrailData {
+    pts: VecDeque<BaryTrailPt>,
+    last_secs: f64,
+}
+
+pub fn accumulate_barycentre_trail(
+    sim_state: Res<CurrentSimState>,
+    scale: Res<ScaleConfig>,
+    mut trail: ResMut<BarycentreTrailData>,
+) {
+    let t = sim_state.0.time.seconds;
+    if (t - trail.last_secs).abs() < BARY_TRAIL_SAMPLE_S { return; }
+    trail.last_secs = t;
+    let state = &sim_state.0;
+    let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
+    let moon_offset = state.moon.position_m - state.earth.position_m;
+    let moon_pos = earth_pos + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+    trail.pts.push_back(BaryTrailPt { earth: earth_pos, moon: moon_pos });
+    while trail.pts.len() > BARY_TRAIL_MAX { trail.pts.pop_front(); }
+}
+
+// ── EMB mode ──────────────────────────────────────────────────────────────────
+
+/// Tracks whether EMB-follow mode is currently active so manage_emb_mode can detect transitions.
+#[derive(Resource, Default)]
+pub struct EmbModeActive(pub bool);
+
+/// Snapshot of all visibility resource states captured on EMB-mode entry.
+/// Restored verbatim when the user leaves EMB mode.
+#[derive(Resource, Default, Clone)]
+pub struct EmbModeSnapshot {
+    labels:          bool,
+    rot_axes:        bool,
+    equator:         bool,
+    terminator:      bool,
+    inertial:        bool,
+    sun_rays:        bool,
+    observer:        bool,
+    tropics:         bool,
+    geo_grid:        bool,
+    utc_meridian:    bool,
+    date_line:       bool,
+    ecliptic:        bool,
+    earth_eq:        bool,
+    lun_nodes:       bool,
+    horizon:         bool,
+    sun_path:        bool,
+    moon_path:       bool,
+    month_labels:    bool,
+    eclipse_shadows: bool,
+    moon_phase:      bool,
+    body_lines:      bool,
+    orbits:          bool,
+}
+
+#[derive(SystemParam)]
+pub struct EmbVisMut<'w> {
+    labels:          ResMut<'w, LabelsVisible>,
+    rot_axes:        ResMut<'w, RotationAxesVisible>,
+    equator:         ResMut<'w, EquatorVisible>,
+    terminator:      ResMut<'w, TerminatorVisible>,
+    inertial:        ResMut<'w, InertialRefVisible>,
+    sun_rays:        ResMut<'w, SunRaysVisible>,
+    observer:        ResMut<'w, ObserverVisible>,
+    tropics:         ResMut<'w, TropicsLatLinesVisible>,
+    geo_grid:        ResMut<'w, GeoGridVisible>,
+    utc_meridian:    ResMut<'w, UtcMeridianVisible>,
+    date_line:       ResMut<'w, DateLineVisible>,
+    ecliptic:        ResMut<'w, EclipticPlaneVisible>,
+    earth_eq:        ResMut<'w, EarthEqPlaneVisible>,
+    lun_nodes:       ResMut<'w, LunarNodesVisible>,
+    horizon:         ResMut<'w, HorizonVisible>,
+    sun_path:        ResMut<'w, SunPathVisible>,
+    moon_path:       ResMut<'w, MoonPathVisible>,
+    month_labels:    ResMut<'w, MonthLabelsVisible>,
+    eclipse_shadows: ResMut<'w, EclipseShadowsVisible>,
+    moon_phase:      ResMut<'w, MoonPhaseVisible>,
+    body_lines:      ResMut<'w, BodyLinesVisible>,
+    orbits:          ResMut<'w, OrbitsVisible>,
+}
+
+/// On CameraFollowTarget::Emb entry: snapshot all visibility states, suppress everything
+/// except body lines and orbit rings, hide body sphere meshes.
+/// On exit: restore snapshot and un-hide spheres, clear trail buffer.
+pub fn manage_emb_mode(
+    follow: Res<CameraFollowTarget>,
+    mut active: ResMut<EmbModeActive>,
+    mut snap: ResMut<EmbModeSnapshot>,
+    mut trail: ResMut<BarycentreTrailData>,
+    mut vis: EmbVisMut,
+    mut bodies: Query<&mut Visibility, With<BodyMarker>>,
+) {
+    if !follow.is_changed() { return; }
+    let is_emb = *follow == CameraFollowTarget::Emb;
+    if is_emb == active.0 { return; }
+
+    if is_emb {
+        *snap = EmbModeSnapshot {
+            labels:          vis.labels.0,
+            rot_axes:        vis.rot_axes.0,
+            equator:         vis.equator.0,
+            terminator:      vis.terminator.0,
+            inertial:        vis.inertial.0,
+            sun_rays:        vis.sun_rays.0,
+            observer:        vis.observer.0,
+            tropics:         vis.tropics.0,
+            geo_grid:        vis.geo_grid.0,
+            utc_meridian:    vis.utc_meridian.0,
+            date_line:       vis.date_line.0,
+            ecliptic:        vis.ecliptic.0,
+            earth_eq:        vis.earth_eq.0,
+            lun_nodes:       vis.lun_nodes.0,
+            horizon:         vis.horizon.0,
+            sun_path:        vis.sun_path.0,
+            moon_path:       vis.moon_path.0,
+            month_labels:    vis.month_labels.0,
+            eclipse_shadows: vis.eclipse_shadows.0,
+            moon_phase:      vis.moon_phase.0,
+            body_lines:      vis.body_lines.0,
+            orbits:          vis.orbits.0,
+        };
+        vis.labels.0          = false;
+        vis.rot_axes.0        = false;
+        vis.equator.0         = false;
+        vis.terminator.0      = false;
+        vis.inertial.0        = false;
+        vis.sun_rays.0        = false;
+        vis.observer.0        = false;
+        vis.tropics.0         = false;
+        vis.geo_grid.0        = false;
+        vis.utc_meridian.0    = false;
+        vis.date_line.0       = false;
+        vis.ecliptic.0        = false;
+        vis.earth_eq.0        = false;
+        vis.lun_nodes.0       = false;
+        vis.horizon.0         = false;
+        vis.sun_path.0        = false;
+        vis.moon_path.0       = false;
+        vis.month_labels.0    = false;
+        vis.eclipse_shadows.0 = false;
+        vis.moon_phase.0      = false;
+        vis.body_lines.0      = true;
+        vis.orbits.0          = true;
+        for mut bv in bodies.iter_mut() { *bv = Visibility::Hidden; }
+        active.0 = true;
+    } else {
+        vis.labels.0          = snap.labels;
+        vis.rot_axes.0        = snap.rot_axes;
+        vis.equator.0         = snap.equator;
+        vis.terminator.0      = snap.terminator;
+        vis.inertial.0        = snap.inertial;
+        vis.sun_rays.0        = snap.sun_rays;
+        vis.observer.0        = snap.observer;
+        vis.tropics.0         = snap.tropics;
+        vis.geo_grid.0        = snap.geo_grid;
+        vis.utc_meridian.0    = snap.utc_meridian;
+        vis.date_line.0       = snap.date_line;
+        vis.ecliptic.0        = snap.ecliptic;
+        vis.earth_eq.0        = snap.earth_eq;
+        vis.lun_nodes.0       = snap.lun_nodes;
+        vis.horizon.0         = snap.horizon;
+        vis.sun_path.0        = snap.sun_path;
+        vis.moon_path.0       = snap.moon_path;
+        vis.month_labels.0    = snap.month_labels;
+        vis.eclipse_shadows.0 = snap.eclipse_shadows;
+        vis.moon_phase.0      = snap.moon_phase;
+        vis.body_lines.0      = snap.body_lines;
+        vis.orbits.0          = snap.orbits;
+        for mut bv in bodies.iter_mut() { *bv = Visibility::Inherited; }
+        trail.pts.clear();
+        trail.last_secs = 0.0;
+        active.0 = false;
+    }
+}
+

@@ -61,6 +61,7 @@ pub enum CameraFollowTarget {
     Sun,
     Earth,
     Moon,
+    Emb,    // Follow the Earth-Moon Barycentre
     #[default]
     Free,   // Pan enabled; camera target stays where the user left it
 }

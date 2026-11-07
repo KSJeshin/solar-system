@@ -35,6 +35,13 @@ pub fn sync_display_origin(
             let moon_offset = s.moon.position_m - s.earth.position_m;
             earth_raw + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor)
         }
+        // Use the EMB's true heliocentric raw position (no moon_distance_factor).
+        // The exaggerated Earth-EMB offset was causing the camera target to oscillate
+        // at ~0.012 Bevy units with the Moon's 27-day period, making the orbit ring
+        // appear wavy at tight zoom. The orbit ring is stable in world space; the camera
+        // must also be stable. The displayed EMB marker sits ~0.012 Bevy units from centre
+        // (the exaggerated Earth-EMB distance), which is correct for this view.
+        CameraFollowTarget::Emb   => scale.ecliptic_raw(s.emb_position_m),
     };
     scale.display_origin = new_origin;
 }
@@ -101,6 +108,7 @@ pub fn auto_zoom_on_follow(
         CameraFollowTarget::Sun   => scale.sun_radius,
         CameraFollowTarget::Earth => scale.earth_radius,
         CameraFollowTarget::Moon  => scale.moon_radius,
+        CameraFollowTarget::Emb   => scale.earth_radius,
         CameraFollowTarget::Free  => unreachable!(),
     };
     // 15× radius → body subtends ~7.6° = ~30% of the 25° FOV width
@@ -204,10 +212,13 @@ pub fn update_follow_target(
     let moon_offset = s.moon.position_m - s.earth.position_m;
     let moon_b = earth_b + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
 
+    let emb_offset = s.emb_position_m - s.earth.position_m;
+    let emb_b = earth_b + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
     cam.target = match *follow {
         CameraFollowTarget::Sun   => Vec3::ZERO,
         CameraFollowTarget::Earth => earth_b,
         CameraFollowTarget::Moon  => moon_b,
+        CameraFollowTarget::Emb   => emb_b,
         CameraFollowTarget::Free  => unreachable!(),
     };
 }

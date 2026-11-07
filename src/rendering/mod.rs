@@ -17,7 +17,8 @@ use moon_phase::{
 };
 use orientation::{
     spawn_orb_overlay, sync_orb_mini_camera, sync_orbit_plane_deps, update_orb_overlay_position,
-    BarycentreVisible, BodyLinesVisible, DateLineVisible, EarthEqPlaneVisible, EclipticPlaneVisible,
+    BarycentreVisible, BodyLinesVisible, DateLineVisible,
+    EarthEqPlaneVisible, EclipticPlaneVisible,
     EclipseShadowsVisible, EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible,
     LunarNodesVisible, MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg,
     ObserverVisible, OrientationVisible, OrbitsAutoEnabled,
@@ -25,13 +26,15 @@ use orientation::{
     TerminatorVisible, TropicsLatLinesVisible, UtcMeridianVisible,
 };
 use overlays::{
-    configure_path_overlay_gizmos, configure_surface_view_gizmos, draw_barycentre, draw_body_paths,
+    accumulate_barycentre_trail, configure_path_overlay_gizmos, configure_surface_view_gizmos,
+    draw_barycentre, draw_body_paths,
     draw_earth_eq_plane, draw_equators, draw_geo_grid, draw_horizon, draw_inertial_ref,
     draw_lunar_nodes, draw_moon_orbit_surface, draw_observer, draw_orbit_trails,
     draw_rotation_axes, draw_sun_rays, draw_terminator, draw_tropic_circles, draw_utc_dateline,
-    spawn_cardinal_labels, spawn_month_labels, spawn_plane_meshes, spawn_shadow_cones,
-    update_cardinal_labels, update_ecliptic_plane_mesh, update_lunar_node_plane_mesh,
-    update_month_labels, update_shadow_cone_transforms, PathOverlayGizmos, SurfaceViewGizmos,
+    manage_emb_mode, spawn_cardinal_labels, spawn_month_labels, spawn_plane_meshes, spawn_shadow_cones,
+    update_cardinal_labels, update_ecliptic_plane_mesh, update_emb_label, update_lunar_node_plane_mesh,
+    update_month_labels, update_shadow_cone_transforms, BarycentreTrailData,
+    EmbModeActive, EmbModeSnapshot, PathOverlayGizmos, SurfaceViewGizmos,
 };
 use scale::{BodySizeMultipliers, CustomMoonDistFactor, DisplayScaleMode, ScaleConfig, sync_scale_config};
 pub use performance::{GizmoSegments, PerformanceProfile};
@@ -79,6 +82,9 @@ impl Plugin for RenderingPlugin {
             .init_resource::<MoonPhaseVisible>()
             .init_resource::<MoonPhaseSeeThrough>()
             .init_resource::<BarycentreVisible>()
+            .init_resource::<BarycentreTrailData>()
+            .init_resource::<EmbModeActive>()
+            .init_resource::<EmbModeSnapshot>()
             .add_systems(
                 Startup,
                 (
@@ -97,6 +103,7 @@ impl Plugin for RenderingPlugin {
             )
             .add_systems(Update, sync_gizmo_segments)
             .add_systems(Update, sync_scale_config.before(sync_body_transforms))
+            .add_systems(Update, manage_emb_mode)
             .add_systems(Update, sync_orbit_plane_deps)
             .add_systems(Update, update_orb_overlay_position)
             .add_systems(Update, sync_sun_phase_layers)
@@ -106,6 +113,7 @@ impl Plugin for RenderingPlugin {
                 sync_earth_texture,
                 update_shadow_cone_transforms, update_ecliptic_plane_mesh, update_lunar_node_plane_mesh)
                 .after(sync_display_origin))
+            .add_systems(Update, accumulate_barycentre_trail.after(sync_display_origin))
             .add_systems(
                 PostUpdate,
                 (
@@ -130,6 +138,7 @@ impl Plugin for RenderingPlugin {
                     draw_moon_orbit_surface,
                     draw_barycentre,
                 ),
-            );
+            )
+            .add_systems(PostUpdate, update_emb_label);
     }
 }
