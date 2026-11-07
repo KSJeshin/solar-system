@@ -24,7 +24,7 @@ pub fn setup_lighting(mut commands: Commands) {
         Transform::IDENTITY,
         SunLightMarker,
         Name::new("SunLight"),
-        RenderLayers::from_layers(&[0, 1, 3, 4]),
+        RenderLayers::from_layers(&[0, 3, 4]),
     ));
 }
 

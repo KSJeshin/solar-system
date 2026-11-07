@@ -11,11 +11,21 @@ use super::controller::{
     SurfaceWorldFrame,
 };
 use crate::astronomy::model::body_state::BodyId;
+use crate::observer::LocalSky;
 use crate::rendering::bodies::BodyMarker;
 use crate::rendering::orientation::{ObserverLatDeg, ObserverLonDeg};
 use crate::rendering::scale::{DisplayScaleMode, ScaleConfig};
 use crate::simulation::{OrbitFreezeActive, SliderDragActive};
+use crate::simulation::clock::MasterClock;
 use crate::simulation::state::CurrentSimState;
+
+/// Tracks whether the user is currently left-drag panning in the surface window.
+/// Pauses simulation while dragging so the view stabilises during pan.
+#[derive(Resource, Default)]
+pub struct SurfaceDragState {
+    was_playing: bool,
+    active: bool,
+}
 
 /// Shift the Bevy world origin to the followed body every frame.
 /// The followed body sits at (0,0,0), maximising f32 precision near the focal point.
@@ -85,7 +95,7 @@ pub fn sync_surface_camera_clip(
                 }
                 _ => {
                     p.near = 0.001;
-                    p.far  = 1000.0;
+                    p.far  = 1200.0; // must exceed SKY_R (1000) in observer scene
                 }
             }
         }
@@ -230,6 +240,7 @@ fn camera_right_up(cam: &OrbitCamera) -> (Vec3, Vec3) {
 }
 
 /// Left-drag mouse look + scroll zoom for the surface observer camera (second window).
+/// Left-drag also freezes simulation time so the view stabilises while panning.
 pub fn surface_look_input(
     surface_active: Res<SurfaceWindowActive>,
     surface_ent: Res<SurfaceWindowEntity>,
@@ -240,20 +251,33 @@ pub fn surface_look_input(
     ui_nodes: Query<&Interaction, With<Node>>,
     slide_active: Res<SliderDragActive>,
     all_windows: Query<&Window>,
+    mut clock: ResMut<MasterClock>,
+    mut drag_state: ResMut<SurfaceDragState>,
 ) {
     if !surface_active.0 {
         motion.clear();
+        if drag_state.active {
+            clock.playing = drag_state.was_playing;
+            drag_state.active = false;
+        }
         return;
     }
     // Only process if the surface window has focus
-    if let Some(win_entity) = surface_ent.window {
-        let focused = all_windows.get(win_entity).map(|w| w.focused).unwrap_or(false);
-        if !focused {
-            motion.clear();
-            scroll.clear();
-            return;
+    let focused = if let Some(win_entity) = surface_ent.window {
+        all_windows.get(win_entity).map(|w| w.focused).unwrap_or(false)
+    } else {
+        false
+    };
+    if !focused {
+        motion.clear();
+        scroll.clear();
+        if drag_state.active {
+            clock.playing = drag_state.was_playing;
+            drag_state.active = false;
         }
+        return;
     }
+
     let over_ui = ui_nodes.iter().any(|i| !matches!(i, Interaction::None));
     if over_ui || slide_active.0 {
         motion.clear();
@@ -261,13 +285,24 @@ pub fn surface_look_input(
         return;
     }
 
-    // Scroll / two-finger swipe → zoom (change FOV)
+    // Freeze time on left-drag start, restore on release.
+    if mouse.just_pressed(MouseButton::Left) && !drag_state.active {
+        drag_state.was_playing = clock.playing;
+        drag_state.active = true;
+        clock.playing = false;
+    }
+    if mouse.just_released(MouseButton::Left) && drag_state.active {
+        clock.playing = drag_state.was_playing;
+        drag_state.active = false;
+    }
+
+    // Scroll / two-finger swipe → zoom (multiplicative so each click is a constant ratio).
     for e in scroll.read() {
-        let delta = match e.unit {
-            MouseScrollUnit::Line  => e.y * 5.0,
-            MouseScrollUnit::Pixel => e.y * 0.15,
+        let lines = match e.unit {
+            MouseScrollUnit::Line  => e.y,
+            MouseScrollUnit::Pixel => e.y / 20.0,
         };
-        surface_look.fov_deg = (surface_look.fov_deg - delta).clamp(10.0, 120.0);
+        surface_look.fov_deg = (surface_look.fov_deg * (-lines * 0.15).exp()).clamp(1.0, 44.7);
     }
 
     if !mouse.pressed(MouseButton::Left) {
@@ -279,7 +314,7 @@ pub fn surface_look_input(
     for e in motion.read() {
         surface_look.yaw_deg   += e.delta.x * sens;
         surface_look.pitch_deg -= e.delta.y * sens;
-        surface_look.pitch_deg  = surface_look.pitch_deg.clamp(-89.0, 89.0);
+        surface_look.pitch_deg  = surface_look.pitch_deg.clamp(0.0, 180.0);
         surface_look.track = SurfaceTrack::Free;
     }
 }
@@ -314,7 +349,7 @@ pub fn surface_keyboard(
         surface_look.track = SurfaceTrack::Free;
     }
     if keys.just_pressed(KeyCode::KeyZ) {
-        surface_look.pitch_deg = 89.0;
+        surface_look.pitch_deg = 90.0;
         surface_look.track = SurfaceTrack::Free;
     }
     if keys.just_pressed(KeyCode::KeyT) {
@@ -403,59 +438,57 @@ pub fn update_camera_transform(
 }
 
 /// Update the surface observer camera in the second window.
-/// Supports three look modes: free yaw/pitch, track Sun, track Moon.
-/// TODO (Appendix A.2): add a hemispheric sky-dome sub-mode (fisheye/equidistant projection)
-/// to show the full upper hemisphere without rectilinear perspective distortion.
-/// TODO (Appendix A.3): compute hourly alt/az samples for Sun and Moon arcs and draw them
-/// in the observer's local sky frame (not world-space gizmos).
-/// TODO (Appendix A.5): when surface mode activates, cache and suppress main-window overlays
-/// (rotation axes, tropics, ecliptic plane, orientation orb); restore on return to orbit.
+///
+/// Direction-only design: camera is always at the world origin (Vec3::ZERO) and only rotates.
+/// The observer scene (sky dome, ground disc, Sun disc, Moon sphere) is built around origin
+/// using unit-direction vectors from LocalSky — no world-space distance or scale involved.
+/// Observer frame convention: X = East, Y = Up (zenith), Z = -North.
 pub fn update_surface_camera_transform(
     surface_active: Res<SurfaceWindowActive>,
-    surface_look: Res<SurfaceLook>,
-    frame: Res<SurfaceWorldFrame>,
-    sim_state: Res<CurrentSimState>,
-    scale: Res<ScaleConfig>,
+    sky: Res<LocalSky>,
+    mut surface_look: ResMut<SurfaceLook>,
     mut query: Query<(&mut Transform, &mut Projection), With<SurfaceCamera>>,
 ) {
     if !surface_active.0 { return; }
-    if frame.earth_r < 1e-6 { return; }
 
-    let state = &sim_state.0;
-
-    let look_dir = match surface_look.track {
-        SurfaceTrack::Free => {
-            let yaw = surface_look.yaw_deg.to_radians();
-            let pitch = surface_look.pitch_deg.to_radians();
-            (frame.north * pitch.cos() * yaw.cos()
-                + frame.east * pitch.cos() * yaw.sin()
-                + frame.zenith * pitch.sin())
-            .normalize()
-        }
+    // Derive yaw/pitch from tracked body direction, writing back so Free mode
+    // can inherit the last tracked angle when the user switches to manual.
+    let (yaw_deg, pitch_deg) = match surface_look.track {
+        SurfaceTrack::Free => (surface_look.yaw_deg, surface_look.pitch_deg),
         SurfaceTrack::Sun => {
-            let sun_bevy = scale.ecliptic_to_bevy(state.sun.position_m);
-            (sun_bevy - frame.position).normalize_or_zero()
+            let d = sky.sun.dir;
+            let p = d.y.asin().to_degrees();
+            let y = d.x.atan2(-d.z).to_degrees().rem_euclid(360.0);
+            surface_look.pitch_deg = p;
+            surface_look.yaw_deg = y;
+            (y, p)
         }
         SurfaceTrack::Moon => {
-            let earth_bevy = scale.ecliptic_to_bevy(state.earth.position_m);
-            let moon_offset = state.moon.position_m - state.earth.position_m;
-            let moon_bevy = earth_bevy
-                + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
-            (moon_bevy - frame.position).normalize_or_zero()
+            let d = sky.moon.dir;
+            let p = d.y.asin().to_degrees();
+            let y = d.x.atan2(-d.z).to_degrees().rem_euclid(360.0);
+            surface_look.pitch_deg = p;
+            surface_look.yaw_deg = y;
+            (y, p)
         }
     };
 
-    if look_dir.length_squared() < 1e-10 { return; }
-
-    let up = if look_dir.dot(frame.zenith).abs() > 0.99 {
-        frame.north
+    // Gimbal flip: when pitch > 90° (looking past zenith), map to an equivalent
+    // sub-90° pitch on the opposite azimuth so the camera doesn't flip upside-down.
+    //   pitch=0°   → horizon,  pitch=90°  → zenith
+    //   pitch=135° → 45° elevation on the opposite side (yaw+180°)
+    //   pitch=180° → opposite horizon (yaw+180°)
+    let (eff_yaw_deg, eff_pitch_deg) = if pitch_deg > 90.0 {
+        (yaw_deg + 180.0, 180.0 - pitch_deg)
     } else {
-        frame.zenith
+        (yaw_deg, pitch_deg)
     };
+    let rotation = Quat::from_rotation_y(-eff_yaw_deg.to_radians())
+        * Quat::from_rotation_x(eff_pitch_deg.to_radians());
 
     for (mut transform, mut proj) in query.iter_mut() {
-        transform.translation = frame.position;
-        transform.look_at(frame.position + look_dir, up);
+        transform.translation = Vec3::ZERO;
+        transform.rotation = rotation;
         if let Projection::Perspective(ref mut p) = *proj {
             p.fov = surface_look.fov_deg.to_radians();
         }
@@ -485,7 +518,7 @@ pub fn manage_surface_window(
             SurfaceCamera,
             Camera3d::default(),
             Projection::Perspective(PPersp {
-                fov: 75.0_f32.to_radians(),
+                fov: 35.0_f32.to_radians(),
                 near: 1e-5,
                 far: 2000.0,
                 ..default()

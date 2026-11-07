@@ -29,7 +29,7 @@ use overlays::{
     accumulate_barycentre_trail, configure_path_overlay_gizmos, configure_surface_view_gizmos,
     draw_barycentre, draw_body_paths,
     draw_earth_eq_plane, draw_equators, draw_geo_grid, draw_horizon, draw_inertial_ref,
-    draw_lunar_nodes, draw_moon_orbit_surface, draw_observer, draw_orbit_trails,
+    draw_lunar_nodes, draw_observer, draw_orbit_trails,
     draw_rotation_axes, draw_sun_rays, draw_terminator, draw_tropic_circles, draw_utc_dateline,
     manage_emb_mode, spawn_cardinal_labels, spawn_month_labels, spawn_plane_meshes, spawn_shadow_cones,
     update_cardinal_labels, update_ecliptic_plane_mesh, update_emb_label, update_lunar_node_plane_mesh,
@@ -134,7 +134,6 @@ impl Plugin for RenderingPlugin {
                     draw_body_paths,
                     update_month_labels,
                     update_cardinal_labels,
-                    draw_moon_orbit_surface,
                     draw_barycentre,
                 ),
             )

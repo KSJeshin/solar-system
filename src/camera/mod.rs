@@ -15,7 +15,7 @@ use input::{
     orbit_input, spawn_compass_labels, surface_keyboard, surface_look_input,
     sync_camera_clip, sync_display_origin, sync_surface_camera_clip,
     update_camera_transform, update_follow_target, update_surface_camera_transform,
-    update_surface_compass,
+    update_surface_compass, SurfaceDragState,
 };
 use crate::rendering::bodies::sync_body_transforms;
 use crate::simulation::state::evaluate_model;
@@ -31,6 +31,7 @@ impl Plugin for CameraPlugin {
             .init_resource::<SurfaceWorldFrame>()
             .init_resource::<SurfaceWindowActive>()
             .init_resource::<SurfaceWindowEntity>()
+            .init_resource::<SurfaceDragState>()
             .add_systems(Startup, (spawn_camera, spawn_compass_labels))
             .add_systems(
                 Update,

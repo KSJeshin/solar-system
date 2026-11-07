@@ -1027,6 +1027,7 @@ pub fn spawn_plane_meshes(
         Transform::default(),
         Visibility::Hidden,
         EclipticPlaneMesh,
+        RenderLayers::layer(0),
     ));
 
     commands.spawn((
@@ -1042,6 +1043,7 @@ pub fn spawn_plane_meshes(
         Transform::default(),
         Visibility::Hidden,
         LunarNodePlaneMesh,
+        RenderLayers::layer(0),
     ));
 }
 
@@ -1096,6 +1098,7 @@ pub fn spawn_shadow_cones(
             Transform::default(),
             Visibility::Hidden,
             ShadowConeMesh { is_moon, is_umbra: true },
+            RenderLayers::layer(0),
         ));
 
         // Penumbra: amber (solar / Moon casts) or deep blue (lunar / Earth casts)
@@ -1119,6 +1122,7 @@ pub fn spawn_shadow_cones(
             Transform::default(),
             Visibility::Hidden,
             ShadowConeMesh { is_moon, is_umbra: false },
+            RenderLayers::layer(0),
         ));
     }
 }
@@ -1392,6 +1396,7 @@ pub struct SurfaceViewGizmos;
 pub fn configure_surface_view_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<SurfaceViewGizmos>();
     config.render_layers = RenderLayers::layer(1);
+    config.line_width = 1.2;
 }
 
 /// Gizmo group for sky-path arcs.  depth_bias = -1.0 ensures arc segments

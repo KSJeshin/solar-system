@@ -1,9 +1,21 @@
+pub mod local_sky;
+pub mod scene;
+
 use bevy::prelude::*;
-use crate::astronomy::coordinates::{altitude_azimuth, observer_local_frame};
-use crate::rendering::orientation::{ObserverLatDeg, ObserverLonDeg};
-use crate::simulation::state::CurrentSimState;
+
+use local_sky::update_local_sky;
+pub use local_sky::{LocalBody, LocalSky};
+pub use scene::SurfaceBodySizeStep;
+
+use scene::{draw_observer_horizon, draw_seasonal_arcs, draw_surface_path_arcs, spawn_observer_scene, update_sky_color, update_surface_bodies, update_surface_lights};
+
+use crate::simulation::state::evaluate_model;
 
 /// Altitude and azimuth of the Sun and Moon as seen from the surface observer.
+///
+/// Populated each frame from LocalSky (which uses topocentric positions).
+/// Consumed by the info panel (ui/controls.rs) and the Moon-phase camera
+/// (rendering/moon_phase.rs). Interface is unchanged from before SV-01.
 #[derive(Resource, Default)]
 pub struct ObserverAltAz {
     pub sun_alt_deg: f64,
@@ -18,32 +30,31 @@ pub struct ObserverPlugin;
 
 impl Plugin for ObserverPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ObserverAltAz>()
-            .add_systems(Update, update_observer_alt_az);
+        app.init_resource::<LocalSky>()
+            .init_resource::<ObserverAltAz>()
+            .init_resource::<SurfaceBodySizeStep>()
+            .add_systems(Startup, spawn_observer_scene)
+            .add_systems(
+                Update,
+                (update_local_sky, update_observer_alt_az, update_surface_bodies, update_surface_lights, update_sky_color)
+                    .chain()
+                    .after(evaluate_model),
+            )
+            .add_systems(PostUpdate, draw_observer_horizon)
+            .add_systems(PostUpdate, draw_surface_path_arcs.after(evaluate_model))
+            .add_systems(PostUpdate, draw_seasonal_arcs);
     }
 }
 
-pub fn update_observer_alt_az(
-    sim_state: Res<CurrentSimState>,
-    lat_deg: Res<ObserverLatDeg>,
-    lon_deg: Res<ObserverLonDeg>,
-    mut obs: ResMut<ObserverAltAz>,
-) {
-    let state = &sim_state.0;
-    let earth_orient = state.earth.orientation;
-
-    let (zenith, north, east) = observer_local_frame(lat_deg.0, lon_deg.0, earth_orient);
-
-    let sun_dir = (state.sun.position_m - state.earth.position_m).normalize();
-    let (sun_alt, sun_az) = altitude_azimuth(sun_dir, zenith, north, east);
-
-    let moon_dir = (state.moon.position_m - state.earth.position_m).normalize();
-    let (moon_alt, moon_az) = altitude_azimuth(moon_dir, zenith, north, east);
-
-    obs.sun_alt_deg = sun_alt;
-    obs.sun_az_deg = sun_az;
-    obs.moon_alt_deg = moon_alt;
-    obs.moon_az_deg = moon_az;
-    obs.sun_above_horizon = sun_alt > 0.0;
-    obs.moon_above_horizon = moon_alt > 0.0;
+/// Copy topocentric alt/az from LocalSky into ObserverAltAz.
+///
+/// LocalSky (computed by update_local_sky) uses r_obs instead of r_earth, so
+/// the Moon's ~0–1° topocentric parallax is correctly reflected here.
+pub fn update_observer_alt_az(sky: Res<LocalSky>, mut obs: ResMut<ObserverAltAz>) {
+    obs.sun_alt_deg = sky.sun.alt_deg;
+    obs.sun_az_deg = sky.sun.az_deg;
+    obs.moon_alt_deg = sky.moon.alt_deg;
+    obs.moon_az_deg = sky.moon.az_deg;
+    obs.sun_above_horizon = sky.sun.above_horizon;
+    obs.moon_above_horizon = sky.moon.above_horizon;
 }

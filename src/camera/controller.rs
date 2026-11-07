@@ -96,7 +96,7 @@ impl Default for SurfaceLook {
             yaw_deg: 0.0,
             pitch_deg: 5.0,
             track: SurfaceTrack::Free,
-            fov_deg: 75.0,
+            fov_deg: 35.0,
         }
     }
 }

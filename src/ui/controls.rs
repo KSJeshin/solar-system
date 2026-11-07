@@ -2193,26 +2193,12 @@ pub fn update_info_display(
 pub fn camera_mode_button_system(
     mut buttons: Query<(&Interaction, &CameraModeButton), Changed<Interaction>>,
     mut surface_active: ResMut<SurfaceWindowActive>,
-    mut msg: ResMut<SurfaceViewMessage>,
 ) {
     for (interaction, btn) in buttons.iter_mut() {
         if *interaction != Interaction::Pressed { continue; }
         match btn.0 {
             CameraMode::SurfaceObserver => {
-                // DEFERRED: Surface Camera is under active development.
-                // The dual-window skeleton is in place (see camera/input.rs: manage_surface_window,
-                // update_surface_camera_transform, compute_surface_world_frame) but several
-                // Appendix A items must be completed before this feature is confirmed:
-                //   A.1 Horizon ring with cardinal markers
-                //   A.2 Hemispheric sky-dome sub-mode
-                //   A.3 Sun/Moon daily arc traces
-                //   A.4 Minimum FOV clamp raised to 30 degrees
-                //   A.5 Auto-hide overlays when surface mode is active
-                //   A.6 Eye height corrected to 1.005x radius
-                // When Appendix A is complete, remove this message and restore the
-                // toggle logic: surface_active.0 = !surface_active.0
-                msg.text = "Surface Camera - feature under development.".to_string();
-                msg.timer = 3.5;
+                surface_active.0 = !surface_active.0;
             }
             CameraMode::Orbit => {
                 surface_active.0 = false;

@@ -33,6 +33,7 @@ use time::{
     rot_body_button_system, rot_degree_slider_interaction, update_rot_degree_ui,
     manage_surface_panel, surface_panel_toggle, update_surface_panel_visibility,
     surface_slider_interaction, update_surface_time_ui,
+    surface_body_size_interaction, sync_body_size_button_text,
     BottomPanelCollapsed, DraggingTimeSlider, DraggingRotDegree, SelectedRotBody,
     SurfacePanelCollapsed, SurfacePanelEntities, DraggingSurfaceTimeSlider,
 };
@@ -150,6 +151,8 @@ impl Plugin for UiPlugin {
                     update_surface_panel_visibility.after(surface_panel_toggle),
                     surface_slider_interaction,
                     update_surface_time_ui,
+                    surface_body_size_interaction,
+                    sync_body_size_button_text.after(surface_body_size_interaction),
                 ),
             );
     }

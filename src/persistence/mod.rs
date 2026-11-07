@@ -18,6 +18,7 @@ use crate::rendering::scale::{BodySizeMultipliers, CustomMoonDistFactor, Display
 use crate::simulation::{LibrationEnabled, MoonCustomPeriodDays, MoonRotationMode, SimModelKind};
 use crate::simulation::clock::MasterClock;
 use crate::learning::scenario::{ScenarioController, ScenarioId};
+use crate::observer::SurfaceBodySizeStep;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -127,6 +128,9 @@ pub struct SaveState {
     pub phase_thru_earth: bool,
     // Performance
     pub performance_profile: PerformanceProfile,
+    // Surface observer
+    #[serde(default)]
+    pub surface_body_size_step: u8,
 }
 
 impl Default for SaveState {
@@ -188,6 +192,7 @@ impl Default for SaveState {
             moon_phase_visible: false,
             phase_thru_earth: false,
             performance_profile: PerformanceProfile::Balanced,
+            surface_body_size_step: 0,
         }
     }
 }
@@ -402,6 +407,7 @@ pub fn gather_save_state(world: &World) -> SaveState {
         moon_phase_visible: world.resource::<MoonPhaseVisible>().0,
         phase_thru_earth:   world.resource::<MoonPhaseSeeThrough>().0,
         performance_profile: *world.resource::<PerformanceProfile>(),
+        surface_body_size_step: world.resource::<SurfaceBodySizeStep>().0,
     }
 }
 
@@ -483,6 +489,7 @@ pub fn apply_pending_load(world: &mut World) {
     world.resource_mut::<MoonPhaseVisible>().0       = s.moon_phase_visible;
     world.resource_mut::<MoonPhaseSeeThrough>().0    = s.phase_thru_earth;
     *world.resource_mut::<PerformanceProfile>()       = s.performance_profile;
+    world.resource_mut::<SurfaceBodySizeStep>().0    = s.surface_body_size_step.min(2);
 }
 
 // ── Status tick ───────────────────────────────────────────────────────────────

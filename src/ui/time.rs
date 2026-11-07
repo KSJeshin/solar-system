@@ -1021,6 +1021,12 @@ fn find_next_eclipse(
 #[derive(Component)] pub struct SurfaceBottomPanelContent;
 #[derive(Component)] pub struct SurfaceBottomPanelToggleText;
 #[derive(Component)] pub struct SurfaceBottomPanelToggle;
+/// Marker for the Sun/Moon apparent-size cycle button.
+#[derive(Component)] pub struct SurfaceBodySizeButton;
+/// Marker for the text label inside the size cycle button.
+#[derive(Component)] pub struct SurfaceBodySizeText;
+
+use crate::observer::SurfaceBodySizeStep;
 
 #[derive(Component, Clone, Copy)]
 pub struct SurfaceSliderTrack(pub SliderKind);
@@ -1100,6 +1106,7 @@ pub fn manage_surface_panel(
     mut commands: Commands,
     mut surf_panel: ResMut<SurfacePanelEntities>,
     mut collapsed: ResMut<SurfacePanelCollapsed>,
+    size_step: Res<SurfaceBodySizeStep>,
 ) {
     if !surface_active.is_changed() { return; }
 
@@ -1283,6 +1290,37 @@ pub fn manage_surface_panel(
                                 TextColor(Color::srgb(0.9, 0.95, 1.0)),
                                 SurfaceDateTimeText,
                             ));
+
+                            divider(row);
+
+                            row.spawn((
+                                Text::new("Size"),
+                                TextFont { font_size: 11.0, ..default() },
+                                TextColor(Color::srgb(0.65, 0.65, 0.70)),
+                            ));
+
+                            row.spawn((
+                                Button,
+                                Node {
+                                    width: Val::Px(34.0),
+                                    height: Val::Px(28.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.22, 0.22, 0.28)),
+                                SurfaceBodySizeButton,
+                                HoverButton,
+                                TooltipText("Cycle Sun & Moon apparent size: 1x (true angular) → 2x → 3x"),
+                            ))
+                            .with_children(|b| {
+                                b.spawn((
+                                    Text::new(size_step.label()),
+                                    TextFont { font_size: 13.0, ..default() },
+                                    TextColor(Color::srgb(0.85, 0.95, 1.0)),
+                                    SurfaceBodySizeText,
+                                ));
+                            });
                         });
 
                     // Row 2: year / month / day sliders
@@ -1486,5 +1524,34 @@ pub fn update_surface_time_ui(
             SliderKind::Month => *text = Text::new(format!("D{:2}", month_day)),
             SliderKind::Day   => *text = Text::new(format!("{:02}:{:02}", d.hour, d.minute)),
         }
+    }
+}
+
+/// Cycle the Sun/Moon apparent-size step each time the button is pressed.
+pub fn surface_body_size_interaction(
+    buttons: Query<&Interaction, (Changed<Interaction>, With<SurfaceBodySizeButton>)>,
+    mut step: ResMut<SurfaceBodySizeStep>,
+    mut texts: Query<&mut Text, With<SurfaceBodySizeText>>,
+) {
+    for interaction in buttons.iter() {
+        if *interaction == Interaction::Pressed {
+            step.advance();
+            let label = step.label();
+            for mut t in texts.iter_mut() {
+                *t = Text::new(label);
+            }
+        }
+    }
+}
+
+/// Keep the size button label in sync with the resource — handles post-load updates.
+pub fn sync_body_size_button_text(
+    step: Res<SurfaceBodySizeStep>,
+    mut texts: Query<&mut Text, With<SurfaceBodySizeText>>,
+) {
+    if !step.is_changed() { return; }
+    let label = step.label();
+    for mut t in texts.iter_mut() {
+        *t = Text::new(label);
     }
 }
