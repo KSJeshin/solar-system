@@ -190,9 +190,10 @@ pub fn orbit_input(
             cam.target -= right_dir * e.x * speed;
             cam.target += up_dir * e.y * speed;
         } else {
+            let emb = *follow == CameraFollowTarget::Emb;
             let (d_min, d_max) = match *scale_mode {
-                DisplayScaleMode::True => (0.00005_f32, 1200.0_f32),
-                _                     => (0.5_f32,      200.0_f32),
+                DisplayScaleMode::True => (if emb { 0.005 } else { 0.00005_f32 }, 1200.0_f32),
+                _                     => (if emb { 1.5   } else { 0.5_f32      }, 200.0_f32),
             };
             cam.distance = (cam.distance * (1.0 - e.y * 0.1)).clamp(d_min, d_max);
         }

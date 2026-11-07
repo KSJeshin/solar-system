@@ -17,7 +17,7 @@ use moon_phase::{
 };
 use orientation::{
     spawn_orb_overlay, sync_orb_mini_camera, sync_orbit_plane_deps, update_orb_overlay_position,
-    BarycentreVisible, BodyLinesVisible, DateLineVisible,
+    BodyLinesVisible, DateLineVisible,
     EarthEqPlaneVisible, EclipticPlaneVisible,
     EclipseShadowsVisible, EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible,
     LunarNodesVisible, MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg,
@@ -81,7 +81,6 @@ impl Plugin for RenderingPlugin {
             .init_resource::<EclipseShadowsVisible>()
             .init_resource::<MoonPhaseVisible>()
             .init_resource::<MoonPhaseSeeThrough>()
-            .init_resource::<BarycentreVisible>()
             .init_resource::<BarycentreTrailData>()
             .init_resource::<EmbModeActive>()
             .init_resource::<EmbModeSnapshot>()

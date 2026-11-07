@@ -20,7 +20,7 @@ use super::bodies::{BodyMarker, EmbLabel, LabelsVisible};
 use super::moon_phase::MoonPhaseVisible;
 use super::scale::ScaleConfig;
 use super::orientation::{
-    BarycentreVisible, BodyLinesVisible, DateLineVisible,
+    BodyLinesVisible, DateLineVisible,
     EarthEqPlaneVisible, EclipticPlaneVisible,
     EclipseShadowsVisible, EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible,
     LunarNodesVisible, MonthLabel, MonthLabelsVisible, MoonPathVisible, OrbitsVisible,
@@ -1430,44 +1430,64 @@ pub fn draw_moon_orbit_surface(
         Color::srgba(0.50, 0.50, 0.85, 0.45));
 }
 
-/// Amber crosshair at the Earth-Moon Barycentre (EMB) position.
-/// Also draws Earth and Moon trailing paths (28-day buffer) to show helical weaving.
+/// Amber crosshair at the EMB, body-position dot markers (Sun/Earth/Moon), and
+/// Earth + Moon trailing paths. Shown automatically whenever following EMB; no toggle.
 pub fn draw_barycentre(
     mut gizmos: Gizmos,
-    visible: Res<BarycentreVisible>,
+    follow: Res<CameraFollowTarget>,
     sim_state: Res<CurrentSimState>,
     scale: Res<ScaleConfig>,
     bodies: Query<(&BodyMarker, &Transform)>,
     trail: Res<BarycentreTrailData>,
 ) {
-    if !visible.0 { return; }
+    if *follow != CameraFollowTarget::Emb { return; }
     let state      = &sim_state.0;
+    let sun_pos    = scale.ecliptic_to_bevy(state.sun.position_m);
     let earth_pos  = scale.ecliptic_to_bevy(state.earth.position_m);
     let emb_offset = state.emb_position_m - state.earth.position_m;
     let emb_pos    = earth_pos + scale.ecliptic_offset_to_bevy(emb_offset, scale.moon_distance_factor);
+    let moon_offset = state.moon.position_m - state.earth.position_m;
+    let moon_pos   = earth_pos + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
 
     let earth_r = bodies
         .iter()
         .find(|(m, _)| m.0 == BodyId::Earth)
         .map(|(_, t)| t.scale.x)
         .unwrap_or(1.0);
-    let arm = earth_r * 0.5;
+
+    // ── EMB crosshair — same style and size as body centre dots ──────────────
+    let dot   = earth_r * 0.08;
     let amber = Color::srgba(1.00, 0.72, 0.10, 0.90);
+    gizmos.line(emb_pos - Vec3::X * dot, emb_pos + Vec3::X * dot, amber);
+    gizmos.line(emb_pos - Vec3::Z * dot, emb_pos + Vec3::Z * dot, amber);
 
-    gizmos.line(emb_pos - Vec3::X * arm, emb_pos + Vec3::X * arm, amber);
-    gizmos.line(emb_pos - Vec3::Y * arm, emb_pos + Vec3::Y * arm, amber);
-    gizmos.line(emb_pos - Vec3::Z * arm, emb_pos + Vec3::Z * arm, amber);
-    draw_ring(&mut gizmos, emb_pos, Vec3::Y, arm * 0.35, 24, amber);
-    draw_ring(&mut gizmos, emb_pos, Vec3::X, arm * 0.35, 24, Color::srgba(1.00, 0.72, 0.10, 0.45));
-
-    // Draw Earth and Moon trailing paths to show the helical weaving around the Sun.
+    // ── Earth and Moon trailing paths ─────────────────────────────────────────
+    // Stored points are raw (no display_origin). Subtract current origin each
+    // frame so the arc follows the EMB's heliocentric orbit correctly.
+    // The leading segment always connects the last stored sample to the current
+    // body position so the trail pen never lags behind the body.
+    let origin        = scale.display_origin;
     let earth_trail_c = Color::srgba(0.35, 0.65, 1.00, 0.55);
     let moon_trail_c  = Color::srgba(0.80, 0.80, 0.90, 0.40);
     let pts: Vec<_> = trail.pts.iter().collect();
     for w in pts.windows(2) {
-        gizmos.line(w[0].earth, w[1].earth, earth_trail_c);
-        gizmos.line(w[0].moon,  w[1].moon,  moon_trail_c);
+        gizmos.line(w[0].earth - origin, w[1].earth - origin, earth_trail_c);
+        gizmos.line(w[0].moon  - origin, w[1].moon  - origin, moon_trail_c);
     }
+    if let Some(last) = pts.last() {
+        gizmos.line(last.earth - origin, earth_pos, earth_trail_c);
+        gizmos.line(last.moon  - origin, moon_pos,  moon_trail_c);
+    }
+
+    // ── Tiny centre-point markers at each body (body meshes hidden in EMB mode)
+    // Labels (Sun/Earth/Moon text) are enabled on EMB entry; these dots serve as
+    // visual anchors for the labels.
+    gizmos.line(sun_pos   - Vec3::X * dot, sun_pos   + Vec3::X * dot, Color::srgba(1.00, 0.92, 0.42, 0.90));
+    gizmos.line(sun_pos   - Vec3::Z * dot, sun_pos   + Vec3::Z * dot, Color::srgba(1.00, 0.92, 0.42, 0.90));
+    gizmos.line(earth_pos - Vec3::X * dot, earth_pos + Vec3::X * dot, Color::srgba(0.35, 0.65, 1.00, 0.90));
+    gizmos.line(earth_pos - Vec3::Z * dot, earth_pos + Vec3::Z * dot, Color::srgba(0.35, 0.65, 1.00, 0.90));
+    gizmos.line(moon_pos  - Vec3::X * dot, moon_pos  + Vec3::X * dot, Color::srgba(0.70, 0.70, 0.78, 0.90));
+    gizmos.line(moon_pos  - Vec3::Z * dot, moon_pos  + Vec3::Z * dot, Color::srgba(0.70, 0.70, 0.78, 0.90));
 }
 
 /// Positions the "EMB" text label at the barycentre screen position.
@@ -1503,7 +1523,7 @@ pub fn update_emb_label(
 }
 
 const BARY_TRAIL_SAMPLE_S: f64 = 0.5 * 86_400.0;
-const BARY_TRAIL_MAX: usize = 56; // 28 days at 0.5-day sampling
+const BARY_TRAIL_MAX: usize = 180; // 90 days at 0.5-day sampling (~3.3 Moon orbits, ~1/4 of EMB orbit)
 
 struct BaryTrailPt { earth: Vec3, moon: Vec3 }
 
@@ -1522,10 +1542,13 @@ pub fn accumulate_barycentre_trail(
     if (t - trail.last_secs).abs() < BARY_TRAIL_SAMPLE_S { return; }
     trail.last_secs = t;
     let state = &sim_state.0;
-    let earth_pos = scale.ecliptic_to_bevy(state.earth.position_m);
+    // Store raw positions (ecliptic_raw, no display_origin subtracted) so points
+    // remain correct as display_origin shifts with the EMB's heliocentric motion.
+    // draw_barycentre subtracts the current display_origin at render time.
+    let earth_raw   = scale.ecliptic_raw(state.earth.position_m);
     let moon_offset = state.moon.position_m - state.earth.position_m;
-    let moon_pos = earth_pos + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
-    trail.pts.push_back(BaryTrailPt { earth: earth_pos, moon: moon_pos });
+    let moon_raw    = earth_raw + scale.ecliptic_offset_to_bevy(moon_offset, scale.moon_distance_factor);
+    trail.pts.push_back(BaryTrailPt { earth: earth_raw, moon: moon_raw });
     while trail.pts.len() > BARY_TRAIL_MAX { trail.pts.pop_front(); }
 }
 
@@ -1629,7 +1652,6 @@ pub fn manage_emb_mode(
             body_lines:      vis.body_lines.0,
             orbits:          vis.orbits.0,
         };
-        vis.labels.0          = false;
         vis.rot_axes.0        = false;
         vis.equator.0         = false;
         vis.terminator.0      = false;
@@ -1649,8 +1671,11 @@ pub fn manage_emb_mode(
         vis.month_labels.0    = false;
         vis.eclipse_shadows.0 = false;
         vis.moon_phase.0      = false;
+        vis.labels.0          = true;
         vis.body_lines.0      = true;
         vis.orbits.0          = true;
+        trail.pts.clear();
+        trail.last_secs = 0.0;
         for mut bv in bodies.iter_mut() { *bv = Visibility::Hidden; }
         active.0 = true;
     } else {

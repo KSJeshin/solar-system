@@ -9,7 +9,7 @@ use crate::rendering::orientation::EclipseShadowsVisible;
 use crate::observer::ObserverAltAz;
 use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
 use crate::rendering::orientation::{
-    BarycentreVisible, BodyLinesVisible, DateLineVisible,
+    BodyLinesVisible, DateLineVisible,
     EarthEqPlaneVisible, EclipticPlaneVisible,
     EquatorVisible, GeoGridVisible, HorizonVisible, InertialRefVisible, LunarNodesVisible,
     MonthLabelsVisible, MoonPathVisible, ObserverLatDeg, ObserverLonDeg, ObserverVisible,
@@ -133,7 +133,6 @@ pub enum ToggleKind {
     PhaseThruEarth,
     UtcMeridian,
     DateLine,
-    Barycentre,
 }
 
 #[derive(Component)]
@@ -435,7 +434,6 @@ pub fn spawn_control_panel(mut commands: Commands, registry: Res<ScenarioRegistr
                                 spawn_toggle_row(c, "Eq.Plane",   ToggleKind::EarthEqPlane,  false, "Show / hide Earth equatorial plane");
                                 spawn_toggle_row(c, "Inert.Ref",  ToggleKind::InertialRef,   false, "Show / hide inertial reference direction (vernal equinox - L-02)");
                                 spawn_toggle_row(c, "LunNodes",   ToggleKind::LunarNodes,    false, "Show / hide lunar ascending/descending node line");
-                                spawn_toggle_row(c, "Barycentre", ToggleKind::Barycentre,    false, "Show / hide Earth-Moon barycentre (EMB) marker + Earth/Moon trailing paths");
                                 spawn_toggle_row(c, "Months",     ToggleKind::MonthLabels,   false, "Show / hide month labels around Earth's orbit (L-03)");
                                 spawn_toggle_row(c, "Orbits",     ToggleKind::Orbits,        false, "Show / hide orbital path rings");
 
@@ -1699,7 +1697,6 @@ pub struct AllVisiblesMut<'w> {
     pub phase_thru:      ResMut<'w, MoonPhaseSeeThrough>,
     pub utc_meridian:    ResMut<'w, UtcMeridianVisible>,
     pub date_line:       ResMut<'w, DateLineVisible>,
-    pub barycentre:      ResMut<'w, BarycentreVisible>,
 }
 
 pub fn toggle_button_system(
@@ -1734,7 +1731,6 @@ pub fn toggle_button_system(
                 ToggleKind::PhaseThruEarth  => vis.phase_thru.0      = !vis.phase_thru.0,
                 ToggleKind::UtcMeridian     => vis.utc_meridian.0    = !vis.utc_meridian.0,
                 ToggleKind::DateLine        => vis.date_line.0        = !vis.date_line.0,
-                ToggleKind::Barycentre      => vis.barycentre.0       = !vis.barycentre.0,
             }
         }
     }
@@ -1800,12 +1796,6 @@ pub struct MeridianVisibles<'w> {
     pub date_line:    Res<'w, DateLineVisible>,
 }
 
-/// Bundle of motion-perfection overlay resources.
-#[derive(SystemParam)]
-pub struct MotionPerfVisibles<'w> {
-    pub barycentre: Res<'w, BarycentreVisible>,
-}
-
 pub fn update_toggle_buttons(
     orig: OrigVisibles,
     p4: Phase4Visibles,
@@ -1814,7 +1804,6 @@ pub fn update_toggle_buttons(
     p10: Phase10Params,
     p15: Phase15Visibles,
     mer: MeridianVisibles,
-    mp: MotionPerfVisibles,
     mut buttons: Query<(&ToggleKind, &mut BackgroundColor)>,
     mut texts: Query<(&ToggleButtonText, &mut Text)>,
 ) {
@@ -1843,7 +1832,6 @@ pub fn update_toggle_buttons(
         && !p15.phase_thru.is_changed()
         && !mer.utc_meridian.is_changed()
         && !mer.date_line.is_changed()
-        && !mp.barycentre.is_changed()
     {
         return;
     }
@@ -1872,7 +1860,6 @@ pub fn update_toggle_buttons(
     let phase_thru_on      = p15.phase_thru.0;
     let utc_meridian_on    = mer.utc_meridian.0;
     let date_line_on       = mer.date_line.0;
-    let barycentre_on      = mp.barycentre.0;
 
     for (kind, mut bg) in buttons.iter_mut() {
         let on = match kind {
@@ -1901,7 +1888,6 @@ pub fn update_toggle_buttons(
             ToggleKind::PhaseThruEarth  => phase_thru_on,
             ToggleKind::UtcMeridian     => utc_meridian_on,
             ToggleKind::DateLine        => date_line_on,
-            ToggleKind::Barycentre      => barycentre_on,
         };
         *bg = BackgroundColor(if on { bg_toggle_on() } else { bg_toggle_off() });
     }
@@ -1932,7 +1918,6 @@ pub fn update_toggle_buttons(
             ToggleKind::PhaseThruEarth  => phase_thru_on,
             ToggleKind::UtcMeridian     => utc_meridian_on,
             ToggleKind::DateLine        => date_line_on,
-            ToggleKind::Barycentre      => barycentre_on,
         };
         *text = Text::new(if on { "ON" } else { "OFF" });
     }
