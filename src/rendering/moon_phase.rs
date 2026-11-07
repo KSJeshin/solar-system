@@ -171,7 +171,7 @@ pub fn sync_moon_phase_camera(
         let earth_r_disp = (EARTH_RADIUS_M * scale.display_per_m) as f32;
         let surface_pos  = earth_pos + zenith_bevy * earth_r_disp;
 
-        (surface_pos, moon_pos, moon_r, north_bevy, RenderLayers::layer(3))
+        (surface_pos, moon_pos, moon_r, zenith_bevy, RenderLayers::layer(3))
     };
 
     let dist = (look_target - cam_pos).length().max(1e-6);

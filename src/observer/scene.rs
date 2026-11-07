@@ -135,7 +135,7 @@ pub fn spawn_observer_scene(
         base_color: Color::srgb(1.0, 1.0, 1.0),
         base_color_texture: Some(asset_server.load("textures/moon.jpg")),
         unlit: false,
-        emissive: LinearRgba::new(0.025, 0.025, 0.025, 1.0),
+        emissive: LinearRgba::BLACK,
         perceptual_roughness: 0.9,
         ..default()
     });
@@ -153,7 +153,7 @@ pub fn spawn_observer_scene(
         SurfaceSunLight,
         DirectionalLight {
             color: Color::srgb(1.0, 0.97, 0.92),
-            illuminance: 80_000.0,
+            illuminance: 5_000.0,
             shadows_enabled: false,
             ..default()
         },
@@ -171,6 +171,8 @@ pub fn update_surface_bodies(
     sky: Res<LocalSky>,
     size_step: Res<SurfaceBodySizeStep>,
     sim_state: Res<CurrentSimState>,
+    lat_deg: Res<ObserverLatDeg>,
+    lon_deg: Res<ObserverLonDeg>,
     mut sun_q: Query<(&mut Transform, &mut Visibility), (With<SurfaceSun>, Without<SurfaceMoon>)>,
     mut moon_q: Query<(&mut Transform, &mut Visibility), (With<SurfaceMoon>, Without<SurfaceSun>)>,
 ) {
@@ -188,13 +190,21 @@ pub fn update_surface_bodies(
         if surface_active.0 && sky.moon.above_horizon && sky.moon.dir.length_squared() > 0.5 {
             t.translation = sky.moon.dir * BODY_R;
             t.scale = Vec3::splat((BODY_R * sky.moon.ang_radius_rad as f32 * mul).max(2.5));
-            // Orient Moon texture: convert ecliptic DQuat → Bevy frame then apply
-            // the same axis-flip used by sync_body_transforms in the main window.
+            // Moon rotation must be expressed in observer local space (X=East, Y=Zenith,
+            // Z=−North), not ecliptic Bevy space. Transform via R_ecl_to_obs built from
+            // the observer's basis vectors to get correct near-side orientation and
+            // parallactic tilt.
             let q = sim_state.0.moon.orientation;
             let sim_rot = Quat::from_xyzw(q.x as f32, q.z as f32, -q.y as f32, q.w as f32);
-            t.rotation = sim_rot
-                * Quat::from_rotation_x(-TAU / 4.0)
-                * Quat::from_rotation_z(TAU / 2.0);
+            let r_ecl = Mat3::from_quat(
+                sim_rot * Quat::from_rotation_x(-TAU / 4.0) * Quat::from_rotation_z(TAU / 2.0),
+            );
+            let (zenith_ecl, north_ecl, east_ecl) =
+                observer_local_frame(lat_deg.0.clamp(-89.99, 89.99), lon_deg.0, sim_state.0.earth.orientation);
+            let to_bev = |v: DVec3| Vec3::new(v.x as f32, v.z as f32, -v.y as f32);
+            // Columns: observer X=East, Y=Zenith, Z=−North expressed in ecliptic Bevy space.
+            let r_obs_to_ecl = Mat3::from_cols(to_bev(east_ecl), to_bev(zenith_ecl), -to_bev(north_ecl));
+            t.rotation = Quat::from_mat3(&(r_obs_to_ecl.transpose() * r_ecl));
             *vis = Visibility::Visible;
         } else {
             *vis = Visibility::Hidden;
