@@ -1097,9 +1097,10 @@ fn spawn_surface_slider_group(parent: &mut ChildBuilder, kind: SliderKind, label
         });
 }
 
-/// Spawns or despawns the surface-window UI camera + bottom panel, triggered by
-/// SurfaceWindowActive changing. Must run after manage_surface_window so that
-/// SurfaceWindowEntity.window is already populated when opening.
+/// Spawns or despawns the surface bottom panel when surface mode toggles.
+/// Native: also spawns a Camera2d targeting the second OS window and uses TargetCamera.
+/// WASM: no second window, panel spawns directly in the primary canvas without TargetCamera.
+/// Uses Local<bool> to avoid the same-tick is_changed() miss.
 pub fn manage_surface_panel(
     surface_active: Res<SurfaceWindowActive>,
     surface_ent: Res<SurfaceWindowEntity>,
@@ -1107,21 +1108,29 @@ pub fn manage_surface_panel(
     mut surf_panel: ResMut<SurfacePanelEntities>,
     mut collapsed: ResMut<SurfacePanelCollapsed>,
     size_step: Res<SurfaceBodySizeStep>,
+    mut last_active: Local<bool>,
 ) {
-    if !surface_active.is_changed() { return; }
+    if surface_active.0 == *last_active { return; }
+    *last_active = surface_active.0;
 
     if surface_active.0 {
-        let Some(win) = surface_ent.window else { return };
         collapsed.0 = false;
 
-        let ui_cam = commands.spawn((
-            Camera2d,
-            Camera {
-                target: RenderTarget::Window(WindowRef::Entity(win)),
-                order: 10,
-                ..default()
-            },
-        )).id();
+        // Native only: spawn a dedicated Camera2d targeting the second OS window.
+        let maybe_ui_cam = if let Some(win) = surface_ent.window {
+            let cam = commands.spawn((
+                Camera2d,
+                Camera {
+                    target: RenderTarget::Window(WindowRef::Entity(win)),
+                    order: 10,
+                    ..default()
+                },
+            )).id();
+            surf_panel.ui_camera = Some(cam);
+            Some(cam)
+        } else {
+            None // WASM: panel renders through SurfaceCamera (order 1) automatically
+        };
 
         let panel_root = commands.spawn((
             Node {
@@ -1133,7 +1142,6 @@ pub fn manage_surface_panel(
                 ..default()
             },
             BackgroundColor(Color::srgba(0.06, 0.06, 0.08, 0.92)),
-            TargetCamera(ui_cam),
         ))
         .with_children(|panel| {
             panel
@@ -1340,7 +1348,10 @@ pub fn manage_surface_panel(
         })
         .id();
 
-        surf_panel.ui_camera  = Some(ui_cam);
+        // On native, wire TargetCamera so the panel renders in the second OS window.
+        if let Some(cam) = maybe_ui_cam {
+            commands.entity(panel_root).insert(TargetCamera(cam));
+        }
         surf_panel.panel_root = Some(panel_root);
     } else {
         if let Some(cam) = surf_panel.ui_camera.take() {
@@ -1378,13 +1389,13 @@ pub fn update_surface_panel_visibility(
     }
 }
 
-/// Handles time-slider drags originating in the surface observer window.
-/// Uses SurfaceSliderTrack components (not SliderTrack) and reads cursor from
-/// the surface window rather than the primary window.
+/// Handles time-slider drags in the surface view.
+/// On native reads cursor from the second OS window; on WASM reads from the primary window.
 pub fn surface_slider_interaction(
     surface_active: Res<SurfaceWindowActive>,
     surface_ent: Res<SurfaceWindowEntity>,
     all_windows: Query<&Window>,
+    primary_window: Query<Entity, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
     surf_tracks: Query<(&Interaction, &SurfaceSliderTrack)>,
     mut clock: ResMut<MasterClock>,
@@ -1399,7 +1410,7 @@ pub fn surface_slider_interaction(
         return;
     }
 
-    let Some(win_entity) = surface_ent.window else { return };
+    let Some(win_entity) = surface_ent.window.or_else(|| primary_window.get_single().ok()) else { return };
     let Ok(surf_win) = all_windows.get(win_entity) else { return };
     let Some(cursor) = surf_win.cursor_position() else { return };
 

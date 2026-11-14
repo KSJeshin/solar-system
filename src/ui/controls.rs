@@ -26,10 +26,12 @@ use crate::learning::{spawn_learn_tab_content, ScenarioCmd, ScenarioController, 
 use crate::simulation::clock::MasterClock;
 use crate::experiment::{ExperimentOverrides, DEFAULT_ECC, DEFAULT_INCL_DEG, DEFAULT_TILT_DEG};
 use crate::persistence::{
-    gather_save_state, load_from_file, preset_default, preset_realistic,
+    gather_save_state, preset_default, preset_realistic,
     preset_true_scale, preset_zero_inclination, preset_zero_tilt,
-    refresh_browser_list, save_to_file, PendingLoad, SaveBrowserList, SaveStatus,
+    refresh_browser_list, PendingLoad, SaveBrowserList, SaveStatus,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::persistence::{load_from_file, save_to_file};
 use super::time::TooltipText;
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -972,34 +974,28 @@ fn spawn_camera_mode_row(parent: &mut ChildBuilder) {
     parent
         .spawn(Node {
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(4.0),
             ..default()
         })
         .with_children(|row| {
-            for (label, mode, active, tip) in [
-                ("Orbit",   CameraMode::Orbit,           true,  "Free orbit camera"),
-                ("Surface", CameraMode::SurfaceObserver, false, "View from observer on Earth's surface"),
-            ] {
-                row.spawn((
-                    Button,
-                    Node {
-                        padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() }),
-                    CameraModeButton(mode),
-                    TooltipText(tip),
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(label),
-                        TextFont { font_size: 10.0, ..default() },
-                        TextColor(Color::srgb(0.85, 0.88, 1.0)),
-                    ));
-                });
-            }
+            row.spawn((
+                Button,
+                Node {
+                    padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(bg_tab_inactive()),
+                CameraModeButton(CameraMode::SurfaceObserver),
+                TooltipText("Toggle between orbit and surface observer view"),
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    Text::new("Surf/Ext"),
+                    TextFont { font_size: 10.0, ..default() },
+                    TextColor(Color::srgb(0.85, 0.88, 1.0)),
+                ));
+            });
         });
 }
 
@@ -2212,12 +2208,8 @@ pub fn update_camera_mode_ui(
     mut buttons: Query<(&CameraModeButton, &mut BackgroundColor)>,
 ) {
     if !surface_active.is_changed() { return; }
-    for (btn, mut bg) in buttons.iter_mut() {
-        let active = match btn.0 {
-            CameraMode::SurfaceObserver => surface_active.0,
-            CameraMode::Orbit => !surface_active.0,
-        };
-        *bg = BackgroundColor(if active { bg_tab_active() } else { bg_tab_inactive() });
+    for (_btn, mut bg) in buttons.iter_mut() {
+        *bg = BackgroundColor(if surface_active.0 { bg_tab_active() } else { bg_tab_inactive() });
     }
 }
 
@@ -2877,47 +2869,66 @@ pub fn save_load_button_system(
     }
 
     if save_pressed {
-        let last_dir = world.resource::<SaveBrowserList>().dir.clone()
-            .unwrap_or_else(|| std::path::PathBuf::from("saves"));
-        let path = rfd::FileDialog::new()
-            .set_directory(&last_dir)
-            .add_filter("JSON save", &["json"])
-            .save_file();
-        if let Some(mut p) = path {
-            if p.extension().is_none() { p.set_extension("json"); }
-            let state = gather_save_state(world);
-            let msg = match save_to_file(&state, &p) {
-                Ok(_) => {
-                    // Remember dir + refresh list
-                    let dir = p.parent().map(|d| d.to_path_buf());
-                    let browser = world.resource_mut::<SaveBrowserList>().into_inner();
-                    browser.dir = dir.clone();
-                    browser.loaded_file = Some(p.clone());
-                    refresh_browser_list(browser);
-                    if let Some(d) = dir {
-                        let prefs = crate::persistence::SavePrefs { last_save_dir: Some(d.to_string_lossy().to_string()) };
-                        crate::persistence::write_prefs(&prefs);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let last_dir = world.resource::<SaveBrowserList>().dir.clone()
+                .unwrap_or_else(|| std::path::PathBuf::from("saves"));
+            let path = rfd::FileDialog::new()
+                .set_directory(&last_dir)
+                .add_filter("JSON save", &["json"])
+                .save_file();
+            if let Some(mut p) = path {
+                if p.extension().is_none() { p.set_extension("json"); }
+                let state = gather_save_state(world);
+                let msg = match save_to_file(&state, &p) {
+                    Ok(_) => {
+                        let dir = p.parent().map(|d| d.to_path_buf());
+                        let browser = world.resource_mut::<SaveBrowserList>().into_inner();
+                        browser.dir = dir.clone();
+                        browser.loaded_file = Some(p.clone());
+                        refresh_browser_list(browser);
+                        if let Some(d) = dir {
+                            let prefs = crate::persistence::SavePrefs { last_save_dir: Some(d.to_string_lossy().to_string()) };
+                            crate::persistence::write_prefs(&prefs);
+                        }
+                        "Saved.".to_string()
                     }
-                    "Saved.".to_string()
-                }
-                Err(e) => format!("Save failed: {e}"),
-            };
+                    Err(e) => format!("Save failed: {e}"),
+                };
+                world.resource_mut::<SaveStatus>().set(msg);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let state = gather_save_state(world);
+            let msg = crate::persistence::web_save_download(&state)
+                .map(|_| "Downloaded.".to_string())
+                .unwrap_or_else(|e| format!("Download failed: {e}"));
             world.resource_mut::<SaveStatus>().set(msg);
         }
     }
 
     if load_pressed {
-        let last_dir = world.resource::<SaveBrowserList>().dir.clone()
-            .unwrap_or_else(|| std::path::PathBuf::from("saves"));
-        let path = rfd::FileDialog::new()
-            .set_directory(&last_dir)
-            .add_filter("JSON save", &["json"])
-            .pick_file();
-        if let Some(p) = path {
-            do_load(world, &p);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let last_dir = world.resource::<SaveBrowserList>().dir.clone()
+                .unwrap_or_else(|| std::path::PathBuf::from("saves"));
+            let path = rfd::FileDialog::new()
+                .set_directory(&last_dir)
+                .add_filter("JSON save", &["json"])
+                .pick_file();
+            if let Some(p) = path {
+                do_load(world, &p);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::persistence::trigger_web_upload();
+            world.resource_mut::<SaveStatus>().set("Choose a JSON file to upload.");
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(p) = file_entry {
         do_load(world, &p);
     }
@@ -2939,6 +2950,7 @@ pub fn save_load_button_system(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn do_load(world: &mut World, path: &std::path::Path) {
     let (state, err_msg) = load_from_file(path);
     let msg = match &err_msg {

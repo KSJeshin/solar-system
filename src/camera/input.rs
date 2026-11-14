@@ -1,10 +1,11 @@
 use bevy::{
     input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel},
     prelude::*,
-    render::camera::RenderTarget,
     render::view::RenderLayers,
-    window::{PrimaryWindow, WindowClosed, WindowRef},
+    window::{PrimaryWindow, WindowClosed},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::{render::camera::RenderTarget, window::WindowRef};
 use super::controller::{
     CameraFollowTarget, CompassDir, MainCamera, OrbitCamera,
     SurfaceCamera, SurfaceLook, SurfaceTrack, SurfaceWindowActive, SurfaceWindowEntity,
@@ -262,11 +263,11 @@ pub fn surface_look_input(
         }
         return;
     }
-    // Only process if the surface window has focus
+    // Only process if the surface window (or primary window on WASM) has focus.
     let focused = if let Some(win_entity) = surface_ent.window {
         all_windows.get(win_entity).map(|w| w.focused).unwrap_or(false)
     } else {
-        false
+        true // WASM: surface view is in the primary window, always treat as focused
     };
     if !focused {
         motion.clear();
@@ -495,16 +496,18 @@ pub fn update_surface_camera_transform(
     }
 }
 
-/// Spawn and despawn the second OS window + surface camera based on SurfaceWindowActive.
-/// The camera is placed on RenderLayers::layer(1) so main-window overlays (layer 0) are not
-/// rendered in the surface window. Bodies and the surface mesh must also include layer 1 in
-/// their RenderLayers when this feature is activated.
+/// Native: spawn/despawn a second OS window + surface camera based on SurfaceWindowActive.
+/// Uses Local<bool> rather than is_changed() to avoid a same-tick miss when the UI button
+/// system and this system run in the same Update with no explicit ordering between them.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn manage_surface_window(
     surface_active: Res<SurfaceWindowActive>,
     mut commands: Commands,
     mut surface_ent: ResMut<SurfaceWindowEntity>,
+    mut last_active: Local<bool>,
 ) {
-    if !surface_active.is_changed() { return; }
+    if surface_active.0 == *last_active { return; }
+    *last_active = surface_active.0;
 
     if surface_active.0 {
         let win = commands.spawn(Window {
@@ -537,6 +540,48 @@ pub fn manage_surface_window(
         if let Some(win) = surface_ent.window.take() {
             commands.entity(win).try_despawn();
         }
+        if let Some(cam) = surface_ent.camera.take() {
+            commands.entity(cam).try_despawn();
+        }
+    }
+}
+
+/// WASM: overlay the orbit view with a full-viewport surface camera.
+/// MainCamera (order 0) stays active so the existing UI panels keep rendering.
+/// SurfaceCamera (order 1) renders over it on layer 1 (observer scene) with a black
+/// clear so the orbit scene is completely hidden.
+/// Uses Local<bool> to avoid the same-tick is_changed() miss.
+#[cfg(target_arch = "wasm32")]
+pub fn manage_surface_window(
+    surface_active: Res<SurfaceWindowActive>,
+    mut commands: Commands,
+    mut surface_ent: ResMut<SurfaceWindowEntity>,
+    mut last_active: Local<bool>,
+) {
+    if surface_active.0 == *last_active { return; }
+    *last_active = surface_active.0;
+
+    if surface_active.0 {
+        use bevy::render::camera::{ClearColorConfig, PerspectiveProjection as PPersp};
+        let cam = commands.spawn((
+            SurfaceCamera,
+            Camera3d::default(),
+            Projection::Perspective(PPersp {
+                fov: 35.0_f32.to_radians(),
+                near: 1e-5,
+                far: 2000.0,
+                ..default()
+            }),
+            Camera {
+                order: 1,
+                clear_color: ClearColorConfig::Custom(Color::BLACK),
+                ..default()
+            },
+            Transform::default(),
+            RenderLayers::layer(1),
+        )).id();
+        surface_ent.camera = Some(cam);
+    } else {
         if let Some(cam) = surface_ent.camera.take() {
             commands.entity(cam).try_despawn();
         }

@@ -1,6 +1,9 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
+#[cfg(target_arch = "wasm32")]
+use std::path::PathBuf;
 
 use crate::camera::controller::{CameraFollowTarget, CameraMode, OrbitCamera, SurfaceLook};
 use crate::experiment::ExperimentOverrides;
@@ -22,40 +25,55 @@ use crate::observer::SurfaceBodySizeStep;
 
 const SCHEMA_VERSION: u32 = 1;
 
-/// Platform-aware save directory.
-///
-/// - **`cargo run`** (binary lives inside a `target/` tree): returns `./saves/` relative to CWD
-///   so saves stay next to the source tree with no side-effects on the developer's system.
-/// - **Packaged app**: returns the OS user-data directory so the read-only `.app` / `.exe`
-///   directory is never written to.
-///     - macOS:   `~/Library/Application Support/SolarSystemSimulator/saves/`
-///     - Windows: `%APPDATA%\SolarSystemSimulator\saves\`
-///     - Other:   `./saves/` fallback
-pub fn app_saves_dir() -> std::path::PathBuf {
+/// Platform-aware save directory (native only).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn app_saves_dir() -> PathBuf {
     let in_dev = std::env::current_exe()
         .map(|p| p.components().any(|c| c.as_os_str() == "target"))
         .unwrap_or(true);
 
     if in_dev {
-        return std::path::PathBuf::from("saves");
+        return PathBuf::from("saves");
     }
 
     #[cfg(target_os = "macos")]
     if let Some(home) = std::env::var_os("HOME") {
-        return std::path::PathBuf::from(home)
+        return PathBuf::from(home)
             .join("Library/Application Support/SolarSystemSimulator/saves");
     }
 
     #[cfg(target_os = "windows")]
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        return std::path::PathBuf::from(appdata)
-            .join(r"SolarSystemSimulator\saves");
+        return PathBuf::from(appdata).join(r"SolarSystemSimulator\saves");
     }
 
-    std::path::PathBuf::from("saves")
+    PathBuf::from("saves")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn prefs_path() -> PathBuf { app_saves_dir().join("prefs.json") }
+
+// ── Web localStorage helpers ───────────────────────────────────────────────────
+
+#[cfg(target_arch = "wasm32")]
+fn web_ls_set(key: &str, value: &str) {
+    if let Some(storage) = web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+    {
+        let _ = storage.set_item(key, value);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn web_ls_get(key: &str) -> Option<String> {
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(key).ok().flatten())
+}
+
+// Global channel for async file-upload → Bevy world handoff.
+#[cfg(target_arch = "wasm32")]
+static WEB_UPLOAD_DATA: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 // ── Save state ────────────────────────────────────────────────────────────────
 
@@ -247,16 +265,34 @@ pub struct SavePrefs {
 }
 
 fn read_prefs() -> SavePrefs {
-    std::fs::read_to_string(prefs_path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::read_to_string(prefs_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_ls_get("solar-prefs")
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
 }
 
 pub fn write_prefs(prefs: &SavePrefs) {
-    let _ = std::fs::create_dir_all(app_saves_dir());
-    if let Ok(s) = serde_json::to_string_pretty(prefs) {
-        let _ = std::fs::write(prefs_path(), s);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = std::fs::create_dir_all(app_saves_dir());
+        if let Ok(s) = serde_json::to_string_pretty(prefs) {
+            let _ = std::fs::write(prefs_path(), s);
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Ok(s) = serde_json::to_string_pretty(prefs) {
+            web_ls_set("solar-prefs", &s);
+        }
     }
 }
 
@@ -286,8 +322,9 @@ impl SaveStatus {
 #[derive(Resource, Default)]
 pub struct PendingLoad(pub Option<Box<SaveState>>);
 
-// ── File I/O ──────────────────────────────────────────────────────────────────
+// ── Native file I/O ───────────────────────────────────────────────────────────
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_to_file(state: &SaveState, path: &Path) -> Result<(), String> {
     let _ = std::fs::create_dir_all(app_saves_dir());
     serde_json::to_string_pretty(state)
@@ -295,22 +332,16 @@ pub fn save_to_file(state: &SaveState, path: &Path) -> Result<(), String> {
         .and_then(|s| std::fs::write(path, s).map_err(|e| e.to_string()))
 }
 
-/// Load from file; on any error returns `(SaveState::default(), error_message)`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_from_file(path: &Path) -> (SaveState, Option<String>) {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(_) => return (SaveState::default(), Some("file not found — default loaded".to_string())),
     };
-    let state: SaveState = match serde_json::from_str(&text) {
-        Ok(s) => s,
-        Err(_) => return (SaveState::default(), Some("invalid file — default loaded".to_string())),
-    };
-    if let Err(reason) = state.validate() {
-        return (SaveState::default(), Some(format!("{reason} — default loaded")));
-    }
-    (state, None)
+    parse_save_state(&text)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn refresh_browser_list(browser: &mut SaveBrowserList) {
     let dir = browser.dir.clone().unwrap_or_else(app_saves_dir);
     let _ = std::fs::create_dir_all(&dir);
@@ -325,6 +356,110 @@ pub fn refresh_browser_list(browser: &mut SaveBrowserList) {
         .unwrap_or_default();
     browser.files.sort();
     browser.dir = Some(dir);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn refresh_browser_list(_browser: &mut SaveBrowserList) {}
+
+// ── Shared parse helper ───────────────────────────────────────────────────────
+
+fn parse_save_state(text: &str) -> (SaveState, Option<String>) {
+    let state: SaveState = match serde_json::from_str(text) {
+        Ok(s) => s,
+        Err(_) => return (SaveState::default(), Some("invalid file — default loaded".to_string())),
+    };
+    if let Err(reason) = state.validate() {
+        return (SaveState::default(), Some(format!("{reason} — default loaded")));
+    }
+    (state, None)
+}
+
+// ── Web save / load ───────────────────────────────────────────────────────────
+
+/// Saves `state` to localStorage (auto-save) and triggers a browser download.
+#[cfg(target_arch = "wasm32")]
+pub fn web_save_download(state: &SaveState) -> Result<(), String> {
+    use wasm_bindgen::JsCast;
+
+    let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
+    web_ls_set("solar-autosave", &json);
+
+    let window = web_sys::window().ok_or("no window")?;
+    let document = window.document().ok_or("no document")?;
+
+    let arr = js_sys::Array::new();
+    arr.push(&wasm_bindgen::JsValue::from_str(&json));
+    let mut opts = web_sys::BlobPropertyBag::new();
+    opts.type_("application/json");
+    let blob = web_sys::Blob::new_with_str_sequence_and_options(&arr, &opts)
+        .map_err(|_| "blob failed")?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)
+        .map_err(|_| "URL failed")?;
+
+    let anchor: web_sys::HtmlAnchorElement = document
+        .create_element("a").map_err(|_| "element failed")?
+        .dyn_into().map_err(|_| "dyn_into failed")?;
+    anchor.set_href(&url);
+    anchor.set_download("solar-system-save.json");
+    if let Some(body) = document.body() {
+        let _ = body.append_child(&anchor);
+        anchor.click();
+        let _ = body.remove_child(&anchor);
+    }
+    let _ = web_sys::Url::revoke_object_url(&url);
+    Ok(())
+}
+
+/// Opens a file picker; the selected JSON is delivered to the world via `poll_web_upload`.
+#[cfg(target_arch = "wasm32")]
+pub fn trigger_web_upload() {
+    use wasm_bindgen::{closure::Closure, JsCast};
+    use web_sys::{Event, FileReader, HtmlInputElement};
+
+    let Some(window) = web_sys::window() else { return };
+    let Some(document) = window.document() else { return };
+    let Ok(elem) = document.create_element("input") else { return };
+    let Ok(input) = elem.dyn_into::<HtmlInputElement>() else { return };
+    input.set_type("file");
+    input.set_accept(".json,application/json");
+
+    let onchange = Closure::<dyn Fn(Event)>::new(|e: Event| {
+        let Some(target) = e.target() else { return };
+        let Ok(input) = target.dyn_into::<HtmlInputElement>() else { return };
+        let Some(file) = input.files().and_then(|f| f.get(0)) else { return };
+        let Ok(reader) = FileReader::new() else { return };
+        let reader_clone = reader.clone();
+        let onload = Closure::<dyn Fn(Event)>::new(move |_: Event| {
+            if let Ok(result) = reader_clone.result() {
+                if let Some(text) = result.as_string() {
+                    if let Ok(mut guard) = WEB_UPLOAD_DATA.lock() {
+                        *guard = Some(text);
+                    }
+                }
+            }
+        });
+        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
+        onload.forget();
+        let _ = reader.read_as_text(&file);
+    });
+    input.set_onchange(Some(onchange.as_ref().unchecked_ref()));
+    onchange.forget();
+    input.click();
+}
+
+/// Bevy system: poll the upload channel and apply any received JSON as a pending load.
+#[cfg(target_arch = "wasm32")]
+pub fn poll_web_upload(mut pending: ResMut<PendingLoad>, mut status: ResMut<SaveStatus>) {
+    let data = WEB_UPLOAD_DATA.lock().ok().and_then(|mut g| g.take());
+    if let Some(json) = data {
+        let (state, err) = parse_save_state(&json);
+        if let Some(msg) = err {
+            status.set(msg);
+        } else {
+            status.set("Loaded from file.");
+            pending.0 = Some(Box::new(state));
+        }
+    }
 }
 
 // ── Gather state from world ───────────────────────────────────────────────────
@@ -534,14 +669,35 @@ pub struct PersistencePlugin;
 
 impl Plugin for PersistencePlugin {
     fn build(&self, app: &mut App) {
-        let prefs = read_prefs();
-        let mut browser = SaveBrowserList::default();
-        browser.dir = prefs.last_save_dir.as_ref().map(PathBuf::from);
-        refresh_browser_list(&mut browser);
+        // Native: build file browser from prefs dir.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let prefs = read_prefs();
+            let mut browser = SaveBrowserList::default();
+            browser.dir = prefs.last_save_dir.as_ref().map(PathBuf::from);
+            refresh_browser_list(&mut browser);
+            app.insert_resource(browser);
+        }
+        // Web: empty browser; restore last session from localStorage if available.
+        #[cfg(target_arch = "wasm32")]
+        {
+            app.insert_resource(SaveBrowserList::default());
+        }
 
-        app.insert_resource(browser)
-            .init_resource::<SaveStatus>()
+        app.init_resource::<SaveStatus>()
             .init_resource::<PendingLoad>()
             .add_systems(Update, (save_status_tick, apply_pending_load));
+
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(Update, poll_web_upload);
+
+        // Restore last web session from localStorage autosave.
+        #[cfg(target_arch = "wasm32")]
+        if let Some(json) = web_ls_get("solar-autosave") {
+            let (state, err) = parse_save_state(&json);
+            if err.is_none() {
+                app.world_mut().resource_mut::<PendingLoad>().0 = Some(Box::new(state));
+            }
+        }
     }
 }

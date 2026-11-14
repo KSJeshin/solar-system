@@ -17,14 +17,34 @@ use crate::simulation::SimulationPlugin;
 use crate::ui::UiPlugin;
 
 pub fn run() {
-    App::new()
-        .add_plugins(EmbeddedAssetPlugin { mode: PluginMode::ReplaceDefault })
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Route Rust panics to the browser console on WASM.
+        std::panic::set_hook(Box::new(|info| {
+            web_sys::console::error_1(&info.to_string().into());
+        }));
+    }
+
+    let primary_window = {
+        #[allow(unused_mut)]
+        let mut win = Window {
+            title: "Solar System Learning Simulator".into(),
+            resizable: true,
+            ..default()
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            win.canvas = Some("#bevy-canvas".to_owned());
+            win.fit_canvas_to_parent = true;
+            win.prevent_default_event_handling = false;
+        }
+        win
+    };
+
+    let mut app = App::new();
+    app.add_plugins(EmbeddedAssetPlugin { mode: PluginMode::ReplaceDefault })
         .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Solar System Learning Simulator".into(),
-                resizable: true,
-                ..default()
-            }),
+            primary_window: Some(primary_window),
             ..default()
         }))
         .add_plugins(FrameTimeDiagnosticsPlugin)
@@ -42,9 +62,13 @@ pub fn run() {
             InformationPlugin,
             UiPlugin,
             PersistencePlugin,
-        ))
-        .add_systems(Update, toggle_fullscreen)
-        .run();
+        ));
+
+    // F11 fullscreen — native only; browser handles its own fullscreen key.
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_systems(Update, toggle_fullscreen);
+
+    app.run();
 }
 
 /// F11 toggles between windowed and borderless fullscreen (cross-platform).
