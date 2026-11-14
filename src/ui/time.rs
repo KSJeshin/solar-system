@@ -26,6 +26,9 @@ pub struct SpeedText;
 pub struct PlayPauseText;
 
 #[derive(Component)]
+pub struct OrbitBottomPanel;
+
+#[derive(Component)]
 pub struct BottomPanelContent;
 
 #[derive(Component)]
@@ -137,6 +140,7 @@ const YEAR_HALF_S: f64 = 15.0 * 365.25 * 86_400.0;
 pub fn spawn_time_ui(mut commands: Commands) {
     commands
         .spawn((
+            OrbitBottomPanel,
             Node {
                 position_type: PositionType::Absolute,
                 bottom: Val::Px(0.0),
@@ -568,6 +572,19 @@ pub fn bottom_panel_toggle(
         if *interaction == Interaction::Pressed {
             collapsed.0 = !collapsed.0;
         }
+    }
+}
+
+/// Hide the orbit bottom panel entirely while surface view is active.
+pub fn sync_orbit_panel_surface_visibility(
+    surface_active: Res<SurfaceWindowActive>,
+    mut panel: Query<&mut Node, With<OrbitBottomPanel>>,
+    mut last: Local<bool>,
+) {
+    if surface_active.0 == *last { return; }
+    *last = surface_active.0;
+    for mut node in panel.iter_mut() {
+        node.display = if surface_active.0 { Display::None } else { Display::Flex };
     }
 }
 

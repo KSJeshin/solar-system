@@ -3,7 +3,7 @@ use bevy::math::Affine2;
 use bevy::prelude::*;
 use bevy::render::view::RenderLayers;
 use crate::astronomy::model::body_state::BodyId;
-use crate::camera::controller::MainCamera;
+use crate::camera::controller::{MainCamera, SurfaceWindowActive};
 use crate::simulation::clock::MasterClock;
 use crate::simulation::state::CurrentSimState;
 use super::scale::{BodySizeMultipliers, DisplayScaleMode, ScaleConfig};
@@ -219,8 +219,9 @@ pub fn update_labels(
     bodies: Query<(&BodyMarker, &Transform)>,
     mut labels: Query<(&LabelMarker, &mut Node, &mut Visibility)>,
     labels_visible: Res<LabelsVisible>,
+    surface_active: Res<SurfaceWindowActive>,
 ) {
-    if !labels_visible.0 {
+    if !labels_visible.0 || surface_active.0 {
         for (_, _, mut vis) in labels.iter_mut() {
             *vis = Visibility::Hidden;
         }

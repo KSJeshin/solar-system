@@ -8,7 +8,7 @@ use bevy::render::{
 use crate::astronomy::coordinates::observer_local_frame;
 use crate::astronomy::model::body_state::BodyId;
 use crate::astronomy::time::constants::EARTH_RADIUS_M;
-use crate::camera::controller::CameraFollowTarget;
+use crate::camera::controller::{CameraFollowTarget, SurfaceWindowActive};
 use crate::observer::ObserverAltAz;
 use crate::rendering::bodies::BodyMarker;
 use crate::rendering::orientation::{ObserverLatDeg, ObserverLonDeg};
@@ -117,6 +117,7 @@ pub fn sync_moon_phase_camera(
     visible: Res<MoonPhaseVisible>,
     see_through: Res<MoonPhaseSeeThrough>,
     follow: Res<CameraFollowTarget>,
+    surface_active: Res<SurfaceWindowActive>,
     bodies: Query<(&BodyMarker, &Transform), Without<MoonPhaseMiniCam>>,
     mut cam_q: Query<(&mut Transform, &mut Projection, &mut RenderLayers), With<MoonPhaseMiniCam>>,
     mut container_q: Query<&mut Visibility, With<MoonPhaseContainer>>,
@@ -132,10 +133,11 @@ pub fn sync_moon_phase_camera(
         || see_through.0
         || observer_alt_az.moon_alt_deg > MOON_BELOW_HORIZON_DEG;
 
+    let show = visible.0 && !surface_active.0;
     if let Ok(mut vis) = container_q.get_single_mut() {
-        *vis = if visible.0 { Visibility::Visible } else { Visibility::Hidden };
+        *vis = if show { Visibility::Visible } else { Visibility::Hidden };
     }
-    if !visible.0 { return; }
+    if !show { return; }
 
     let mut earth_pos = Vec3::ZERO;
     let mut earth_r = 1.0_f32;

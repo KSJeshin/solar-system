@@ -5,7 +5,7 @@ use bevy::render::{
     render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     view::RenderLayers,
 };
-use crate::camera::controller::OrbitCamera;
+use crate::camera::controller::{OrbitCamera, SurfaceWindowActive};
 
 // ── Per-frame visibility toggles ─────────────────────────────────────────────
 
@@ -281,13 +281,15 @@ pub fn spawn_orb_overlay(
 pub fn sync_orb_mini_camera(
     orbit_cam: Res<OrbitCamera>,
     visible: Res<OrientationVisible>,
+    surface_active: Res<SurfaceWindowActive>,
     mut cam_q: Query<&mut Transform, With<OrientationOrbMiniCam>>,
     mut overlay_q: Query<&mut Visibility, With<OrientationOrbOverlay>>,
 ) {
+    let show = visible.0 && !surface_active.0;
     if let Ok(mut vis) = overlay_q.get_single_mut() {
-        *vis = if visible.0 { Visibility::Visible } else { Visibility::Hidden };
+        *vis = if show { Visibility::Visible } else { Visibility::Hidden };
     }
-    if !visible.0 { return; }
+    if !show { return; }
     if let Ok(mut tf) = cam_q.get_single_mut() {
         let rot = Quat::from_rotation_y(orbit_cam.yaw) * Quat::from_rotation_x(-orbit_cam.pitch);
         tf.translation = rot * Vec3::new(0.0, 0.0, ORB_CAM_DIST);

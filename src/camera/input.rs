@@ -546,11 +546,14 @@ pub fn manage_surface_window(
     }
 }
 
-/// WASM: overlay the orbit view with a full-viewport surface camera.
-/// MainCamera (order 0) stays active so the existing UI panels keep rendering.
-/// SurfaceCamera (order 1) renders over it on layer 1 (observer scene) with a black
-/// clear so the orbit scene is completely hidden.
-/// Uses Local<bool> to avoid the same-tick is_changed() miss.
+/// WASM: overlay the surface view in the primary canvas.
+///
+/// Render order:
+///   MainCamera    (order 0, layer 0): renders orbit scene (covered, not visible to user)
+///   SurfaceCamera (order 1, layer 1, clear=BLACK): clears → draws sky → draws UI on top
+///
+/// No TargetCamera on UI nodes → Bevy routes them to the highest-order camera (SurfaceCamera).
+/// Both panels (surface bottom + side control) render through SurfaceCamera on top of sky.
 #[cfg(target_arch = "wasm32")]
 pub fn manage_surface_window(
     surface_active: Res<SurfaceWindowActive>,
