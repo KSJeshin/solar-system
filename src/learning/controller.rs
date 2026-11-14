@@ -81,7 +81,7 @@ pub fn spawn_learn_tab_content(parent: &mut ChildBuilder, registry: &ScenarioReg
     // Section label
     parent.spawn((
         Text::new("Scenarios"),
-        TextFont { font_size: 10.0, ..default() },
+        TextFont { font_size: 11.0, ..default() },
         TextColor(label_col),
     ));
 
@@ -136,14 +136,14 @@ pub fn spawn_learn_tab_content(parent: &mut ChildBuilder, registry: &ScenarioReg
     // Active scenario section
     parent.spawn((
         Text::new("Select a scenario above"),
-        TextFont { font_size: 10.0, ..default() },
+        TextFont { font_size: 12.0, ..default() },
         TextColor(text_col),
         LearnActiveTitle,
     ));
 
     parent.spawn((
         Text::new(""),
-        TextFont { font_size: 9.5, ..default() },
+        TextFont { font_size: 11.5, ..default() },
         TextColor(dim_col),
         Node {
             width: Val::Percent(100.0),
@@ -154,7 +154,7 @@ pub fn spawn_learn_tab_content(parent: &mut ChildBuilder, registry: &ScenarioReg
 
     parent.spawn((
         Text::new(""),
-        TextFont { font_size: 9.0, ..default() },
+        TextFont { font_size: 10.0, ..default() },
         TextColor(label_col),
         LearnStepCounter,
     ));
@@ -188,7 +188,7 @@ pub fn spawn_learn_tab_content(parent: &mut ChildBuilder, registry: &ScenarioReg
                 .with_children(|b| {
                     b.spawn((
                         Text::new(label),
-                        TextFont { font_size: 10.0, ..default() },
+                        TextFont { font_size: 11.0, ..default() },
                         TextColor(text_col),
                     ));
                 });
@@ -245,7 +245,7 @@ fn apply_step(scenario: &Scenario, step_index: usize, s: &mut ScenarioSimParams,
 
 // ── Systems ───────────────────────────────────────────────────────────────────
 
-pub fn apply_scenario_cmd(
+pub(crate) fn apply_scenario_cmd(
     mut events: EventReader<ScenarioCmd>,
     registry: Res<ScenarioRegistry>,
     mut controller: ResMut<ScenarioController>,

@@ -166,7 +166,7 @@ pub fn sync_moon_phase_camera(
 
         // Ecliptic → Bevy coordinate permutation: (x, y, z)_ecl → (x, z, -y)_bevy
         let zenith_bevy = Vec3::new(zenith_ecl.x as f32, zenith_ecl.z as f32, -zenith_ecl.y as f32);
-        let north_bevy  = Vec3::new(north_ecl.x  as f32, north_ecl.z  as f32, -north_ecl.y  as f32);
+        let _north_bevy = Vec3::new(north_ecl.x  as f32, north_ecl.z  as f32, -north_ecl.y  as f32);
 
         let earth_r_disp = (EARTH_RADIUS_M * scale.display_per_m) as f32;
         let surface_pos  = earth_pos + zenith_bevy * earth_r_disp;
@@ -175,8 +175,8 @@ pub fn sync_moon_phase_camera(
     };
 
     let dist = (look_target - cam_pos).length().max(1e-6);
-    // Uniform formula for all scale modes: body fills ~50% of viewport height.
-    let fov = ((target_r / dist).atan() * 4.0).clamp(0.1_f32.to_radians(), 120.0_f32.to_radians());
+    // Uniform formula for all scale modes: body fills ~60% of viewport height.
+    let fov = ((target_r / dist).atan() * (4.0 / 1.2)).clamp(0.1_f32.to_radians(), 120.0_f32.to_radians());
 
     if let Ok((mut tf, mut proj, mut layers)) = cam_q.get_single_mut() {
         tf.translation = cam_pos;

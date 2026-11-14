@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::camera::controller::{CameraFollowTarget, CameraMode, OrbitCamera, SurfaceLook};
 use crate::experiment::ExperimentOverrides;
-use crate::rendering::bodies::{LabelsVisible, SurfaceMode};
+use crate::rendering::bodies::LabelsVisible;
 use crate::rendering::moon_phase::{MoonPhaseSeeThrough, MoonPhaseVisible};
 use crate::rendering::orientation::{
     BodyLinesVisible, EarthEqPlaneVisible, EclipticPlaneVisible, EclipseShadowsVisible,

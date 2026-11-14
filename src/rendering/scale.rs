@@ -13,7 +13,7 @@ pub struct BodySizeMultipliers {
 
 impl Default for BodySizeMultipliers {
     fn default() -> Self {
-        Self { sun: 1.0, earth: 1.0, moon: 1.0 }
+        Self { sun: 0.5, earth: 1.0, moon: 1.0 }
     }
 }
 

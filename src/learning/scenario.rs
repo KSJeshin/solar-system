@@ -61,6 +61,21 @@ pub struct OverlaySpec {
     pub eclipse_shadows: Option<bool>,
 }
 
+impl OverlaySpec {
+    /// All overlays explicitly off — use as base for step-1 setup via struct-update syntax.
+    pub fn all_off() -> Self {
+        Self {
+            labels: Some(false), orientation: Some(false), orbits: Some(false),
+            body_lines: Some(false), rotation_axes: Some(false), equator: Some(false),
+            terminator: Some(false), inertial_ref: Some(false), sun_rays: Some(false),
+            observer: Some(false), tropics: Some(false), geo_grid: Some(false),
+            ecliptic_plane: Some(false), earth_eq_plane: Some(false), lunar_nodes: Some(false),
+            horizon: Some(false), sun_path: Some(false), moon_path: Some(false),
+            month_labels: Some(false), eclipse_shadows: Some(false),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SimSpec {
     pub time: Option<SimTime>,
