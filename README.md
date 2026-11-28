@@ -72,3 +72,7 @@ All orbital calculations use f64 SI units and a single deterministic master cloc
 ## License
 
 MIT
+
+---
+
+*Built with AI assisted coding.*
